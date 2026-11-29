@@ -158,21 +158,21 @@ class CashExpenditureRetrieveUpdateDestroyAPIView(RetrieveUpdateDestroyAPIView):
 class CashBalanceSummaryAPIView(GenericAPIView):
     """
     Dedicated API view to retrieve comprehensive cash flow balance summary:
-    - total_cash_amount: Full/gross cash collected in Cash & Expenditure entries.
-    - total_online_amount: Full/gross online amount collected in Cash & Expenditure entries.
-    - total_cash_available_amount: Available cash after adding cash credit settlements and deducting cash vendor payments.
-    - total_online_available_amount: Available online after adding online credit settlements and deducting online vendor payments.
-    - total_delivery_charge: Sum of all delivery charge expenses.
-    - total_vendor_paid_amount: Sum of all payments made to vendors.
-    - total_vendor_cash_paid: Sum of payments made to vendors in cash.
-    - total_vendor_online_paid: Sum of payments made to vendors via online/bank transfer.
+    - total_cash_amount: Full/gross cash collected (branch-scoped; physical cash differs per branch).
+    - total_online_amount: Full/gross online collected across ALL branches (shared bank account).
+    - total_cash_available_amount: Available cash after cash credit settlements and cash vendor payments (branch-scoped).
+    - total_online_available_amount: Available online after online credit settlements and online vendor payments (all branches).
+    - total_delivery_charge: Sum of delivery charge expenses (branch-scoped).
+    - total_vendor_paid_amount: total_vendor_cash_paid + total_vendor_online_paid.
+    - total_vendor_cash_paid: Cash vendor payments (branch-scoped).
+    - total_vendor_online_paid: Online/bank vendor payments (all branches).
     - total_available_balance: Net available balance:
       (total_cash_available_amount + total_online_available_amount - total_delivery_charge).
     - available_balance: Alias for total_available_balance.
     Filters:
     - start_date (YYYY-MM-DD)
     - end_date (YYYY-MM-DD)
-    - branch (Branch ID)
+    - branch (Branch ID) — applies to cash/delivery only; online is always company-wide.
     """
 
     permission_classes = [IsStaffOrOperationalRole]

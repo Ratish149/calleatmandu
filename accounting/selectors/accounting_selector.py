@@ -21,121 +21,151 @@ def get_cash_balance_summary(
     """
     Balance summary selector.
 
+    Cash is branch-scoped (physical cash differs per branch). Online is company-wide
+    because all branches collect online payments into the same bank account.
+
     Formulas:
-      total_cash_amount             = SUM(cash_expenditure.cash_amount)  [full cash collected]
-      total_online_amount           = SUM(cash_expenditure.online_amount)  [full online collected]
-      total_vendor_cash_paid        = SUM(vendor_transaction.amount WHERE payment_method=CASH)
-      total_vendor_online_paid      = SUM(vendor_transaction.amount WHERE payment_method=ONLINE)
+      total_cash_amount             = SUM(cash_expenditure.cash_amount)  [branch-scoped]
+      total_online_amount           = SUM(cash_expenditure.online_amount)  [all branches]
+      total_vendor_cash_paid        = SUM(vendor PAYMENT CASH)  [branch-scoped]
+      total_vendor_online_paid      = SUM(vendor PAYMENT ONLINE)  [all branches]
       total_cash_available_amount   = total_cash_amount + credit_settled_cash - total_vendor_cash_paid
       total_online_available_amount = total_online_amount + credit_settled_online - total_vendor_online_paid
-      total_credit_amount           = SUM(cash_expenditure.credit_amount)
-      total_delivery_charge         = SUM(cash_expenditure.delivery_charge)
+      total_credit_amount           = SUM(cash_expenditure.credit_amount)  [branch-scoped]
+      total_delivery_charge         = SUM(cash_expenditure.delivery_charge)  [branch-scoped]
       total_vendor_paid_amount      = total_vendor_cash_paid + total_vendor_online_paid
       available_balance             = total_cash_available_amount + total_online_available_amount - total_delivery_charge
     """
     if queryset is None:
         queryset = CashExpenditure.objects.all()
 
+    # Branch-scoped queryset for physical cash / delivery / credit
+    cash_qs = queryset
     if branch_id:
-        queryset = queryset.filter(branch_id=branch_id)
-
+        cash_qs = cash_qs.filter(branch_id=branch_id)
     if start_date:
-        queryset = queryset.filter(date__gte=start_date)
-
+        cash_qs = cash_qs.filter(date__gte=start_date)
     if end_date:
-        queryset = queryset.filter(date__lte=end_date)
+        cash_qs = cash_qs.filter(date__lte=end_date)
 
-    # --- Cash entry aggregation ---
-    agg = queryset.aggregate(
+    # Online is shared across branches (same bank) — date filter only
+    online_qs = CashExpenditure.objects.all()
+    if start_date:
+        online_qs = online_qs.filter(date__gte=start_date)
+    if end_date:
+        online_qs = online_qs.filter(date__lte=end_date)
+
+    cash_agg = cash_qs.aggregate(
         base_cash_amount=Coalesce(Sum("cash_amount"), 0.0),
-        base_online_amount=Coalesce(Sum("online_amount"), 0.0),
         total_credit_amount=Coalesce(Sum("credit_amount"), 0.0),
         total_delivery_charge=Coalesce(Sum("delivery_charge"), 0.0),
         total_entries=Count("id"),
     )
+    online_agg = online_qs.aggregate(
+        base_online_amount=Coalesce(Sum("online_amount"), 0.0),
+    )
 
     # --- Vendor payments ---
+    # Cash vendor payments stay branch-scoped; online vendor payments are company-wide.
     if vendor_transaction_queryset is None:
-        vendor_transaction_queryset = VendorTransaction.objects.filter(
+        vendor_base = VendorTransaction.objects.filter(
             transaction_type=VendorTransaction.TransactionType.PAYMENT
         )
-        if branch_id:
-            vendor_transaction_queryset = vendor_transaction_queryset.filter(
-                branch_id=branch_id
-            )
         if start_date:
-            vendor_transaction_queryset = vendor_transaction_queryset.filter(
-                date__gte=start_date
-            )
+            vendor_base = vendor_base.filter(date__gte=start_date)
         if end_date:
-            vendor_transaction_queryset = vendor_transaction_queryset.filter(
-                date__lte=end_date
-            )
+            vendor_base = vendor_base.filter(date__lte=end_date)
+
+        vendor_cash_qs = vendor_base
+        if branch_id:
+            vendor_cash_qs = vendor_cash_qs.filter(branch_id=branch_id)
+        vendor_online_qs = vendor_base
     else:
-        vendor_transaction_queryset = vendor_transaction_queryset.filter(
+        vendor_base = vendor_transaction_queryset.filter(
             transaction_type=VendorTransaction.TransactionType.PAYMENT
         )
+        vendor_cash_qs = vendor_base
+        vendor_online_qs = vendor_base
 
-    vendor_agg = vendor_transaction_queryset.aggregate(
-        total_vendor_paid_amount=Coalesce(Sum("amount"), 0.0),
+    vendor_cash_agg = vendor_cash_qs.aggregate(
         total_vendor_cash_paid=Coalesce(
             Sum(
                 "amount",
-                filter=Q(
-                    payment_method__iexact=VendorTransaction.PaymentMethod.CASH
-                ),
+                filter=Q(payment_method__iexact=VendorTransaction.PaymentMethod.CASH),
             ),
             0.0,
         ),
+    )
+    vendor_online_agg = vendor_online_qs.aggregate(
         total_vendor_online_paid=Coalesce(
             Sum(
                 "amount",
-                filter=Q(
-                    payment_method__iexact=VendorTransaction.PaymentMethod.ONLINE
-                ),
+                filter=Q(payment_method__iexact=VendorTransaction.PaymentMethod.ONLINE),
+            ),
+            0.0,
+        ),
+        total_vendor_paid_amount=Coalesce(Sum("amount"), 0.0),
+        total_vendor_cash_paid_scoped=Coalesce(
+            Sum(
+                "amount",
+                filter=Q(payment_method__iexact=VendorTransaction.PaymentMethod.CASH),
             ),
             0.0,
         ),
     )
 
-    # --- Credit settlements scoped to this period's cash entries ---
-    # Settled cash/online counts towards collected totals
-    credit_entry_ids = CreditEntry.objects.filter(
-        cash_entry__in=queryset
-    ).values_list("id", flat=True)
-
-    settlement_agg = CreditSettlement.objects.filter(
-        credit_entry_id__in=credit_entry_ids
-    ).aggregate(
-        settled_cash=Coalesce(Sum("cash_settled"), 0.0),
-        settled_online=Coalesce(Sum("online_settled"), 0.0),
+    # --- Credit settlements ---
+    # Cash settlements: branch-scoped entries; online settlements: all branches
+    settled_cash = round(
+        float(
+            CreditSettlement.objects.filter(
+                credit_entry__cash_entry__in=cash_qs
+            ).aggregate(total=Coalesce(Sum("cash_settled"), 0.0))["total"]
+            or 0.0
+        ),
+        2,
+    )
+    settled_online = round(
+        float(
+            CreditSettlement.objects.filter(
+                credit_entry__cash_entry__in=online_qs
+            ).aggregate(total=Coalesce(Sum("online_settled"), 0.0))["total"]
+            or 0.0
+        ),
+        2,
     )
 
     # --- Compute final values ---
-    base_cash = round(float(agg["base_cash_amount"] or 0.0), 2)
-    base_online = round(float(agg["base_online_amount"] or 0.0), 2)
-    settled_cash = round(float(settlement_agg["settled_cash"] or 0.0), 2)
-    settled_online = round(float(settlement_agg["settled_online"] or 0.0), 2)
+    base_cash = round(float(cash_agg["base_cash_amount"] or 0.0), 2)
+    base_online = round(float(online_agg["base_online_amount"] or 0.0), 2)
 
-    total_vendor_paid_amount = round(
-        float(vendor_agg["total_vendor_paid_amount"] or 0.0), 2
-    )
     total_vendor_cash_paid = round(
-        float(vendor_agg["total_vendor_cash_paid"] or 0.0), 2
+        float(vendor_cash_agg["total_vendor_cash_paid"] or 0.0), 2
     )
     total_vendor_online_paid = round(
-        float(vendor_agg["total_vendor_online_paid"] or 0.0), 2
+        float(vendor_online_agg["total_vendor_online_paid"] or 0.0), 2
     )
 
     # Ensure any non-cash payments not yet updated to ONLINE are safely included in online total
+    # Use the online-scoped (all-branch) payment set so shared-bank totals stay consistent.
+    online_scope_total_paid = round(
+        float(vendor_online_agg["total_vendor_paid_amount"] or 0.0), 2
+    )
+    online_scope_cash_paid = round(
+        float(vendor_online_agg["total_vendor_cash_paid_scoped"] or 0.0), 2
+    )
     remaining_non_cash = round(
-        total_vendor_paid_amount - (total_vendor_cash_paid + total_vendor_online_paid),
+        online_scope_total_paid - (online_scope_cash_paid + total_vendor_online_paid),
         2,
     )
     if remaining_non_cash > 0:
         total_vendor_online_paid = round(
             total_vendor_online_paid + remaining_non_cash, 2
         )
+
+    total_vendor_paid_amount = round(
+        total_vendor_cash_paid + total_vendor_online_paid, 2
+    )
 
     # Full gross amounts collected from entries
     total_cash_amount = base_cash
@@ -149,8 +179,8 @@ def get_cash_balance_summary(
         base_online + settled_online - total_vendor_online_paid, 2
     )
 
-    total_credit_amount = round(float(agg["total_credit_amount"] or 0.0), 2)
-    total_delivery_charge = round(float(agg["total_delivery_charge"] or 0.0), 2)
+    total_credit_amount = round(float(cash_agg["total_credit_amount"] or 0.0), 2)
+    total_delivery_charge = round(float(cash_agg["total_delivery_charge"] or 0.0), 2)
 
     total_available_balance = round(
         total_cash_available_amount
@@ -171,7 +201,7 @@ def get_cash_balance_summary(
         "total_vendor_online_paid": total_vendor_online_paid,
         "total_available_balance": total_available_balance,
         "available_balance": total_available_balance,
-        "total_entries": agg["total_entries"],
+        "total_entries": cash_agg["total_entries"],
         "start_date": str(start_date) if start_date else None,
         "end_date": str(end_date) if end_date else None,
     }
@@ -242,4 +272,3 @@ def get_credit_stats(
         "start_date": str(start_date) if start_date else None,
         "end_date": str(end_date) if end_date else None,
     }
-

@@ -80,7 +80,6 @@ class Product(BaseModel):
     prepare_time = models.CharField(
         max_length=10, null=True, blank=True, help_text="in minutes"
     )
-    stock = models.PositiveIntegerField(default=100)
     meta_title = models.CharField(max_length=255, null=True, blank=True)
     meta_description = models.TextField(null=True, blank=True)
     take_order = models.BooleanField(default=True)
@@ -118,6 +117,36 @@ class Product(BaseModel):
     def save(self, *args, **kwargs):
         self.slug = slugify(self.name)
         super().save(*args, **kwargs)
+
+
+class ProductBranchStock(BaseModel):
+    """
+    Per-branch stock for a product (used for drink/liquor inventory).
+    Products themselves are shared; stock levels differ by branch.
+    """
+
+    product = models.ForeignKey(
+        "Product",
+        on_delete=models.CASCADE,
+        related_name="branch_stocks",
+    )
+    branch = models.ForeignKey(
+        "user_account.Branch",
+        on_delete=models.CASCADE,
+        related_name="product_stocks",
+    )
+    stock = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        unique_together = [("product", "branch")]
+        indexes = [
+            models.Index(fields=["branch", "product"]),
+        ]
+        ordering = ["product__name"]
+
+    def __str__(self):
+        branch_name = getattr(self.branch, "name", self.branch_id)
+        return f"{self.product.name} @ {branch_name}: {self.stock}"
 
 
 class ProductExtra(BaseModel):
@@ -175,7 +204,13 @@ class KitchenInventoryItem(BaseModel):
         BOX = "box", "Box (box)"
         BUNCH = "bunch", "Bunch (bunch)"
 
-    name = models.CharField(max_length=150, unique=True, db_index=True)
+    branch = models.ForeignKey(
+        "user_account.Branch",
+        on_delete=models.CASCADE,
+        related_name="kitchen_inventory_items",
+        help_text="Branch that owns this kitchen inventory item.",
+    )
+    name = models.CharField(max_length=150, db_index=True)
     unit = models.CharField(max_length=10, choices=Unit.choices, default=Unit.KG)
     total_quantity = models.DecimalField(
         max_digits=10,
@@ -199,9 +234,14 @@ class KitchenInventoryItem(BaseModel):
 
     class Meta:
         ordering = ["name"]
+        unique_together = [("branch", "name")]
+        indexes = [
+            models.Index(fields=["branch", "name"]),
+        ]
 
     def __str__(self):
-        return f"{self.name} ({self.unit})"
+        branch_name = getattr(self.branch, "name", self.branch_id)
+        return f"{self.name} ({self.unit}) @ {branch_name}"
 
     @property
     def is_below_benchmark(self) -> bool:

@@ -6,6 +6,7 @@ from product.models import (
     KitchenInventoryItem,
     KitchenInventoryLog,
     Product,
+    ProductBranchStock,
     ProductExtra,
     ProductImage,
     Subcategory,
@@ -39,13 +40,18 @@ class ProductImageInline(TabularInline):
     extra = 1
 
 
+class ProductBranchStockInline(TabularInline):
+    model = ProductBranchStock
+    extra = 0
+    autocomplete_fields = ["branch"]
+
+
 @admin.register(Product)
 class ProductAdmin(ModelAdmin):
     list_display = [
         "name",
         "price",
         "cost_price",
-        "stock",
         "type",
         "category",
         "sub_category",
@@ -57,8 +63,17 @@ class ProductAdmin(ModelAdmin):
     list_filter = ["type", "is_best_seller", "category", "sub_category"]
     search_fields = ["name", "slug", "description"]
     prepopulated_fields = {"slug": ("name",)}
-    inlines = [ProductExtraInline, ProductImageInline]
+    inlines = [ProductExtraInline, ProductImageInline, ProductBranchStockInline]
     ordering = ["-created_at"]
+
+
+@admin.register(ProductBranchStock)
+class ProductBranchStockAdmin(ModelAdmin):
+    list_display = ["product", "branch", "stock", "updated_at"]
+    list_filter = ["branch"]
+    search_fields = ["product__name", "branch__name"]
+    autocomplete_fields = ["product", "branch"]
+    ordering = ["product__name", "branch__name"]
 
 
 @admin.register(ProductExtra)
@@ -113,6 +128,7 @@ class KitchenInventoryLogInline(TabularInline):
 class KitchenInventoryItemAdmin(ModelAdmin):
     list_display = [
         "name",
+        "branch",
         "unit",
         "total_quantity",
         "benchmark_quantity",
@@ -120,10 +136,11 @@ class KitchenInventoryItemAdmin(ModelAdmin):
         "created_at",
         "updated_at",
     ]
-    list_filter = ["unit"]
-    search_fields = ["name"]
-    ordering = ["name"]
+    list_filter = ["unit", "branch"]
+    search_fields = ["name", "branch__name"]
+    ordering = ["branch__name", "name"]
     readonly_fields = ["created_at", "updated_at"]
+    autocomplete_fields = ["branch"]
     inlines = [KitchenInventoryLogInline]
 
     @admin.display(boolean=True, description="Below Benchmark?")
@@ -142,7 +159,7 @@ class KitchenInventoryLogAdmin(ModelAdmin):
         "updated_by",
         "created_at",
     ]
-    list_filter = ["date", "item"]
+    list_filter = ["date", "item", "item__branch"]
     search_fields = ["item__name", "notes", "updated_by__username"]
     ordering = ["-date", "item__name"]
     readonly_fields = ["net_change", "updated_by", "created_at", "updated_at"]

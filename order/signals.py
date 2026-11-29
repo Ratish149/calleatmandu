@@ -293,7 +293,6 @@ def handle_product_activity_post_save(
                 "name": instance.name,
                 "price": instance.price,
                 "cost_price": instance.cost_price,
-                "stock": instance.stock,
                 "type": instance.type,
                 "category": getattr(instance.category, "name", None),
             },

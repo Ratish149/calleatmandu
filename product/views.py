@@ -39,6 +39,25 @@ from product.serializers import (
     ProductListSerializer,
     SubcategorySerializer,
 )
+from product.stock_utils import annotate_branch_stock, resolve_stock_branch_id
+
+
+def _kitchen_items_for_user(user):
+    """Kitchen inventory items scoped to the authenticated user's branch."""
+    qs = KitchenInventoryItem.objects.select_related("branch").all()
+    branch_id = getattr(user, "branch_id", None)
+    if not branch_id:
+        return qs.none()
+    return qs.filter(branch_id=branch_id)
+
+
+def _kitchen_logs_for_user(user):
+    """Kitchen inventory logs scoped to the authenticated user's branch."""
+    qs = KitchenInventoryLog.objects.select_related("item", "item__branch", "updated_by")
+    branch_id = getattr(user, "branch_id", None)
+    if not branch_id:
+        return qs.none()
+    return qs.filter(item__branch_id=branch_id)
 
 # ---------------------------------------------------------------------------
 # Category
@@ -104,13 +123,6 @@ class SubcategoryRetrieveUpdateDestroyAPIView(RetrieveUpdateDestroyAPIView):
 
 
 class ProductListCreateAPIView(ListCreateAPIView):
-    queryset = (
-        Product.objects
-        .select_related("category", "sub_category")
-        .prefetch_related("extras")
-        .all()
-        .order_by("-created_at")
-    )
     serializer_class = ProductListSerializer
     filter_backends = [DjangoFilterBackend, SearchFilter]
     filterset_class = ProductFilter
@@ -122,21 +134,42 @@ class ProductListCreateAPIView(ListCreateAPIView):
             return [AllowAny()]
         return [IsAuthenticated()]
 
+    def get_queryset(self):
+        branch_id = resolve_stock_branch_id(self.request)
+        qs = (
+            Product.objects
+            .select_related("category", "sub_category")
+            .prefetch_related("extras")
+            .order_by("-created_at")
+        )
+        return annotate_branch_stock(qs, branch_id)
+
+    def get_serializer_context(self):
+        context = super().get_serializer_context()
+        context["stock_branch_id"] = resolve_stock_branch_id(self.request)
+        return context
+
     def create(self, request, *args, **kwargs):
-        serializer = ProductCreateSerializer(data=request.data)
+        serializer = ProductCreateSerializer(
+            data=request.data, context=self.get_serializer_context()
+        )
         serializer.is_valid(raise_exception=True)
         product = serializer.save()
-        response_serializer = ProductDetailSerializer(product)
+        branch_id = resolve_stock_branch_id(request)
+        product = annotate_branch_stock(
+            Product.objects
+            .select_related("category", "sub_category")
+            .prefetch_related("extras", "images")
+            .filter(pk=product.pk),
+            branch_id,
+        ).first()
+        response_serializer = ProductDetailSerializer(
+            product, context=self.get_serializer_context()
+        )
         return Response(response_serializer.data, status=status.HTTP_201_CREATED)
 
 
 class ProductRetrieveUpdateDestroyAPIView(RetrieveUpdateDestroyAPIView):
-    queryset = (
-        Product.objects
-        .select_related("category", "sub_category")
-        .prefetch_related("extras", "images")
-        .all()
-    )
     serializer_class = ProductDetailSerializer
     lookup_field = "slug"
 
@@ -144,6 +177,20 @@ class ProductRetrieveUpdateDestroyAPIView(RetrieveUpdateDestroyAPIView):
         if self.request.method == "GET":
             return [AllowAny()]
         return [IsAuthenticated()]
+
+    def get_queryset(self):
+        branch_id = resolve_stock_branch_id(self.request)
+        qs = (
+            Product.objects
+            .select_related("category", "sub_category")
+            .prefetch_related("extras", "images")
+        )
+        return annotate_branch_stock(qs, branch_id)
+
+    def get_serializer_context(self):
+        context = super().get_serializer_context()
+        context["stock_branch_id"] = resolve_stock_branch_id(self.request)
+        return context
 
     def get_serializer_class(self):
         if self.request.method in ["PUT", "PATCH"]:
@@ -154,11 +201,24 @@ class ProductRetrieveUpdateDestroyAPIView(RetrieveUpdateDestroyAPIView):
         partial = kwargs.pop("partial", False)
         instance = self.get_object()
         serializer = ProductCreateSerializer(
-            instance, data=request.data, partial=partial
+            instance,
+            data=request.data,
+            partial=partial,
+            context=self.get_serializer_context(),
         )
         serializer.is_valid(raise_exception=True)
         product = serializer.save()
-        response_serializer = ProductDetailSerializer(product)
+        branch_id = resolve_stock_branch_id(request)
+        product = annotate_branch_stock(
+            Product.objects
+            .select_related("category", "sub_category")
+            .prefetch_related("extras", "images")
+            .filter(pk=product.pk),
+            branch_id,
+        ).first()
+        response_serializer = ProductDetailSerializer(
+            product, context=self.get_serializer_context()
+        )
         return Response(response_serializer.data, status=status.HTTP_200_OK)
 
 
@@ -268,7 +328,15 @@ class RelatedProductListAPIView(ListAPIView):
 
     def get_queryset(self):
         product_slug = self.kwargs.get("product_slug") or self.kwargs.get("slug")
-        return get_related_products_by_slug(product_slug)
+        branch_id = resolve_stock_branch_id(self.request)
+        return annotate_branch_stock(
+            get_related_products_by_slug(product_slug), branch_id
+        )
+
+    def get_serializer_context(self):
+        context = super().get_serializer_context()
+        context["stock_branch_id"] = resolve_stock_branch_id(self.request)
+        return context
 
 
 # ---------------------------------------------------------------------------
@@ -299,7 +367,7 @@ class KitchenInventoryItemListCreateAPIView(ListCreateAPIView):
         return [IsAdminRole()]
 
     def get_queryset(self):
-        return KitchenInventoryItem.objects.all()
+        return _kitchen_items_for_user(self.request.user)
 
 
 class KitchenInventoryItemRetrieveUpdateDestroyAPIView(RetrieveUpdateDestroyAPIView):
@@ -318,12 +386,12 @@ class KitchenInventoryItemRetrieveUpdateDestroyAPIView(RetrieveUpdateDestroyAPIV
         return [IsAdminRole()]
 
     def get_queryset(self):
-        return KitchenInventoryItem.objects.all()
+        return _kitchen_items_for_user(self.request.user)
 
 
 class KitchenInventoryLogListCreateAPIView(ListCreateAPIView):
     """
-    GET  /kitchen/inventory/logs/     — List daily logs (admin sees all, kitchen sees own)
+    GET  /kitchen/inventory/logs/     — List daily logs for the user's branch
     POST /kitchen/inventory/logs/     — Kitchen staff: submit today's consumption log
 
     Supports filtering by: item, start_date, end_date, updated_by, search
@@ -340,7 +408,7 @@ class KitchenInventoryLogListCreateAPIView(ListCreateAPIView):
     ordering = ["-date"]
 
     def get_queryset(self):
-        return KitchenInventoryLog.objects.select_related("item", "updated_by").all()
+        return _kitchen_logs_for_user(self.request.user)
 
 
 class KitchenInventoryLogRetrieveUpdateDestroyAPIView(RetrieveUpdateDestroyAPIView):
@@ -362,7 +430,7 @@ class KitchenInventoryLogRetrieveUpdateDestroyAPIView(RetrieveUpdateDestroyAPIVi
         return [IsStaffOrOperationalRole()]
 
     def get_queryset(self):
-        return KitchenInventoryLog.objects.select_related("item", "updated_by").all()
+        return _kitchen_logs_for_user(self.request.user)
 
     def perform_destroy(self, instance):
         from django.db import transaction

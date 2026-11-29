@@ -1,4 +1,4 @@
-from django.db import models, transaction
+from django.db import transaction
 
 from notification.services.notification_service import NotificationService
 from offer.models import Offer, OfferRedemption, PromoCode
@@ -8,6 +8,7 @@ from order.services.activity_log_service import ActivityLogService
 from order.services.branch_service import BranchAssignmentService
 from order.services.order_websocket_service import OrderWebSocketService
 from product.models import Product, ProductExtra
+from product.stock_utils import deduct_branch_stock, restore_branch_stock
 
 
 class OrderService:
@@ -64,40 +65,36 @@ class OrderService:
         return False
 
     @classmethod
-    def validate_and_deduct_stock(cls, processed_items):
+    def validate_and_deduct_stock(cls, processed_items, branch_id=None):
         """
-        Validates available stock for drink and liquor items and deducts stock atomically.
-        Raises ValueError if stock is insufficient.
+        Validates available stock for drink and liquor items and deducts
+        per-branch stock atomically. Raises ValueError if stock is insufficient.
         """
         product_req = {}
+        product_names = {}
         for item in processed_items:
             product = item["product"]
             if cls.is_drink_or_liquor(product):
                 product_req[product.id] = (
                     product_req.get(product.id, 0) + item["quantity"]
                 )
+                product_names[product.id] = product.name
 
         if not product_req:
             return
 
-        locked_products = {
-            p.id: p
-            for p in Product.objects.select_for_update().filter(id__in=product_req.keys())
-        }
+        if not branch_id:
+            raise ValueError(
+                "Cannot deduct stock: no branch assigned for this order."
+            )
 
         for p_id, req_qty in product_req.items():
-            prod = locked_products.get(p_id)
-            if not prod:
-                raise ValueError(f"Product with ID {p_id} does not exist.")
-            if prod.stock < req_qty:
-                raise ValueError(
-                    f"Insufficient stock for '{prod.name}'. Available: {prod.stock}, requested: {req_qty}."
-                )
-
-        for p_id, req_qty in product_req.items():
-            Product.objects.filter(id=p_id).update(stock=models.F("stock") - req_qty)
-            prod = locked_products[p_id]
-            prod.stock = max(0, prod.stock - req_qty)
+            deduct_branch_stock(
+                p_id,
+                branch_id,
+                req_qty,
+                product_name=product_names.get(p_id, f"Product #{p_id}"),
+            )
 
     @classmethod
     @transaction.atomic
@@ -105,6 +102,7 @@ class OrderService:
         """
         Restores stock for all drink and liquor items belonging to an order upon cancellation.
         Ensures idempotency using `_stock_restored` flag on the instance.
+        Stock is restored to the order's branch.
         """
         if getattr(order, "_stock_restored", False):
             return
@@ -116,6 +114,7 @@ class OrderService:
         if not items:
             return
 
+        branch_id = getattr(order, "branch_id", None)
         product_returns = {}
         for item in items:
             product = item.product
@@ -128,7 +127,7 @@ class OrderService:
             return
 
         for p_id, return_qty in product_returns.items():
-            Product.objects.filter(id=p_id).update(stock=models.F("stock") + return_qty)
+            restore_branch_stock(p_id, branch_id, return_qty)
 
         order._stock_restored = True
         order._stock_deducted = False
@@ -140,6 +139,7 @@ class OrderService:
         Deducts stock for all drink and liquor items belonging to an order.
         Used when an order that was previously cancelled is restored to an active state.
         Ensures idempotency using `_stock_deducted` flag on the instance.
+        Stock is deducted from the order's branch.
         """
         if getattr(order, "_stock_deducted", False):
             return
@@ -151,28 +151,25 @@ class OrderService:
         if not items:
             return
 
+        branch_id = getattr(order, "branch_id", None)
         product_req = {}
+        product_names = {}
         for item in items:
             product = item.product
             if cls.is_drink_or_liquor(product):
                 product_req[product.id] = product_req.get(product.id, 0) + item.quantity
+                product_names[product.id] = product.name
 
         if not product_req:
             return
 
-        locked_products = {
-            p.id: p
-            for p in Product.objects.select_for_update().filter(id__in=product_req.keys())
-        }
         for p_id, req_qty in product_req.items():
-            prod = locked_products.get(p_id)
-            if prod and prod.stock < req_qty:
-                raise ValueError(
-                    f"Insufficient stock for '{prod.name}'. Available: {prod.stock}, requested: {req_qty}."
-                )
-
-        for p_id, req_qty in product_req.items():
-            Product.objects.filter(id=p_id).update(stock=models.F("stock") - req_qty)
+            deduct_branch_stock(
+                p_id,
+                branch_id,
+                req_qty,
+                product_name=product_names.get(p_id, f"Product #{p_id}"),
+            )
 
         order._stock_deducted = True
         order._stock_restored = False
@@ -257,8 +254,11 @@ class OrderService:
 
         subtotal = round(subtotal, 2)
 
-        # Deduct stock for drink and liquor items (validates availability atomically)
-        cls.validate_and_deduct_stock(processed_items)
+        # Deduct stock for drink and liquor items from the assigned branch
+        cls.validate_and_deduct_stock(
+            processed_items,
+            branch_id=getattr(nearest_branch, "id", None),
+        )
 
         # 5. Evaluate offer / promo code if provided
         discount_amount = 0.0
@@ -589,8 +589,11 @@ class OrderService:
 
         subtotal = round(subtotal, 2)
 
-        # Validate and deduct stock for drinks and liquor items
-        cls.validate_and_deduct_stock(processed_items)
+        # Validate and deduct stock for drinks and liquor from the assigned branch
+        cls.validate_and_deduct_stock(
+            processed_items,
+            branch_id=getattr(assigned_branch, "id", None),
+        )
 
         # Evaluate offer / promo code
         discount_amount = 0.0
@@ -1086,28 +1089,23 @@ class OrderService:
                 ):
                     old_qty = matched_item.quantity
 
-                    # Adjust stock for drinks and liquor if quantity changed on an active order
+                    # Adjust branch stock for drinks/liquor if qty changed on an active order
                     if (
                         order.status != Order.OrderStatus.CANCELLED
                         and cls.is_drink_or_liquor(product)
                     ):
                         qty_diff = qty - old_qty
+                        branch_id = getattr(order, "branch_id", None)
                         if qty_diff > 0:
-                            prod_locked = (
-                                Product.objects.select_for_update()
-                                .filter(id=product.id)
-                                .first()
-                            )
-                            if prod_locked and prod_locked.stock < qty_diff:
-                                raise ValueError(
-                                    f"Insufficient stock for '{product.name}'. Available: {prod_locked.stock}, requested additional: {qty_diff}."
-                                )
-                            Product.objects.filter(id=product.id).update(
-                                stock=models.F("stock") - qty_diff
+                            deduct_branch_stock(
+                                product.id,
+                                branch_id,
+                                qty_diff,
+                                product_name=product.name,
                             )
                         elif qty_diff < 0:
-                            Product.objects.filter(id=product.id).update(
-                                stock=models.F("stock") + abs(qty_diff)
+                            restore_branch_stock(
+                                product.id, branch_id, abs(qty_diff)
                             )
 
                     matched_item.quantity = qty
@@ -1127,22 +1125,16 @@ class OrderService:
                         f"{product.name} (qty: {old_qty} \u2192 {qty})"
                     )
             else:
-                # Deduct stock for newly added drink or liquor item
+                # Deduct branch stock for newly added drink or liquor item
                 if (
                     order.status != Order.OrderStatus.CANCELLED
                     and cls.is_drink_or_liquor(product)
                 ):
-                    prod_locked = (
-                        Product.objects.select_for_update()
-                        .filter(id=product.id)
-                        .first()
-                    )
-                    if prod_locked and prod_locked.stock < qty:
-                        raise ValueError(
-                            f"Insufficient stock for '{product.name}'. Available: {prod_locked.stock}, requested: {qty}."
-                        )
-                    Product.objects.filter(id=product.id).update(
-                        stock=models.F("stock") - qty
+                    deduct_branch_stock(
+                        product.id,
+                        getattr(order, "branch_id", None),
+                        qty,
+                        product_name=product.name,
                     )
 
                 # Brand new item added to the order
@@ -1178,8 +1170,10 @@ class OrderService:
                     order.status != Order.OrderStatus.CANCELLED
                     and cls.is_drink_or_liquor(remaining_item.product)
                 ):
-                    Product.objects.filter(id=remaining_item.product_id).update(
-                        stock=models.F("stock") + remaining_item.quantity
+                    restore_branch_stock(
+                        remaining_item.product_id,
+                        getattr(order, "branch_id", None),
+                        remaining_item.quantity,
                     )
                 prod_name = getattr(
                     remaining_item.product,

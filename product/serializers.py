@@ -12,6 +12,11 @@ from product.models import (
     ProductImage,
     Subcategory,
 )
+from product.stock_utils import (
+    get_product_stock_for_branch,
+    resolve_stock_branch_id,
+    set_product_branch_stock,
+)
 
 # ---------------------------------------------------------------------------
 # Category
@@ -111,6 +116,7 @@ class ProductListSerializer(serializers.ModelSerializer):
     category_name = serializers.CharField(source="category.name", read_only=True)
     image = serializers.FileField(source="thumbnail_image", read_only=True)
     offer_price = serializers.SerializerMethodField()
+    stock = serializers.SerializerMethodField()
     extras = ProductExtraSerializer(many=True, read_only=True)
 
     class Meta:
@@ -130,6 +136,14 @@ class ProductListSerializer(serializers.ModelSerializer):
             "extras",
             "take_order",
         ]
+
+    def get_stock(self, obj):
+        if hasattr(obj, "branch_stock"):
+            return int(obj.branch_stock or 0)
+        branch_id = self.context.get("stock_branch_id")
+        if branch_id is None:
+            branch_id = resolve_stock_branch_id(self.context.get("request"))
+        return get_product_stock_for_branch(obj.pk, branch_id)
 
     def get_offer_price(self, obj):
         active_offers = self.context.get("active_offers")
@@ -155,6 +169,7 @@ class ProductDetailSerializer(serializers.ModelSerializer):
     extras = ProductExtraSerializer(many=True, read_only=True)
     images = ProductImageSerializer(many=True, read_only=True)
     offer_price = serializers.SerializerMethodField()
+    stock = serializers.SerializerMethodField()
 
     class Meta:
         model = Product
@@ -182,6 +197,14 @@ class ProductDetailSerializer(serializers.ModelSerializer):
             "updated_at",
         ]
         read_only_fields = ["id", "slug", "created_at", "updated_at"]
+
+    def get_stock(self, obj):
+        if hasattr(obj, "branch_stock"):
+            return int(obj.branch_stock or 0)
+        branch_id = self.context.get("stock_branch_id")
+        if branch_id is None:
+            branch_id = resolve_stock_branch_id(self.context.get("request"))
+        return get_product_stock_for_branch(obj.pk, branch_id)
 
     def get_offer_price(self, obj):
         active_offers = self.context.get("active_offers")
@@ -220,6 +243,8 @@ class ProductCreateSerializer(serializers.ModelSerializer):
         write_only=True,
     )
 
+    stock = serializers.IntegerField(required=False, min_value=0, write_only=True)
+
     class Meta:
         model = Product
         fields = [
@@ -238,6 +263,13 @@ class ProductCreateSerializer(serializers.ModelSerializer):
             "take_order",
             "stock",
         ]
+
+    def _resolve_write_branch_id(self):
+        request = self.context.get("request")
+        user = getattr(request, "user", None) if request else None
+        if user and getattr(user, "is_authenticated", False):
+            return getattr(user, "branch_id", None)
+        return None
 
     def validate_extras(self, value):
         """Parse JSON string and validate each extra entry."""
@@ -267,6 +299,7 @@ class ProductCreateSerializer(serializers.ModelSerializer):
     def create(self, validated_data):
         extras_data = validated_data.pop("extras", [])
         images_data = validated_data.pop("images", [])
+        stock = validated_data.pop("stock", None)
 
         product = Product.objects.create(**validated_data)
 
@@ -285,6 +318,10 @@ class ProductCreateSerializer(serializers.ModelSerializer):
                 ProductImage(product=product, image=image) for image in images_data
             ])
 
+        branch_id = self._resolve_write_branch_id()
+        if stock is not None and branch_id:
+            set_product_branch_stock(product.pk, branch_id, stock)
+
         # Re-fetch with all relations for the response
         return (
             Product.objects
@@ -296,6 +333,7 @@ class ProductCreateSerializer(serializers.ModelSerializer):
     def update(self, instance, validated_data):
         extras_data = validated_data.pop("extras", None)
         images_data = validated_data.pop("images", None)
+        stock = validated_data.pop("stock", None)
 
         for attr, value in validated_data.items():
             setattr(instance, attr, value)
@@ -317,6 +355,10 @@ class ProductCreateSerializer(serializers.ModelSerializer):
                 ProductImage(product=instance, image=image) for image in images_data
             ])
 
+        branch_id = self._resolve_write_branch_id()
+        if stock is not None and branch_id:
+            set_product_branch_stock(instance.pk, branch_id, stock)
+
         return (
             Product.objects
             .select_related("category", "sub_category")
@@ -334,14 +376,19 @@ class KitchenInventoryItemSerializer(serializers.ModelSerializer):
     """
     Read / list serializer for KitchenInventoryItem.
     Includes a computed flag that tells the client whether stock is below benchmark.
+    Branch is taken from the authenticated user on create.
+    total_quantity is writable so admins can set/adjust stock on create and update.
     """
 
     is_below_benchmark = serializers.BooleanField(read_only=True)
+    branch_name = serializers.CharField(source="branch.name", read_only=True)
 
     class Meta:
         model = KitchenInventoryItem
         fields = [
             "id",
+            "branch",
+            "branch_name",
             "name",
             "unit",
             "total_quantity",
@@ -350,12 +397,40 @@ class KitchenInventoryItemSerializer(serializers.ModelSerializer):
             "created_at",
             "updated_at",
         ]
-        read_only_fields = ["id", "total_quantity", "is_below_benchmark", "created_at", "updated_at"]
+        read_only_fields = [
+            "id",
+            "branch",
+            "branch_name",
+            "is_below_benchmark",
+            "created_at",
+            "updated_at",
+        ]
 
     def validate_benchmark_quantity(self, value):
         if value is not None and value < 0:
             raise serializers.ValidationError("Benchmark quantity cannot be negative.")
         return value
+
+    def validate_total_quantity(self, value):
+        if value is not None and value < 0:
+            raise serializers.ValidationError("Stock quantity cannot be negative.")
+        return value
+
+    def create(self, validated_data):
+        request = self.context.get("request")
+        user = getattr(request, "user", None) if request else None
+        branch = getattr(user, "branch", None) if user else None
+        if not branch:
+            raise serializers.ValidationError(
+                {
+                    "branch": (
+                        "Your account has no branch assigned. "
+                        "Assign a branch to create kitchen inventory items."
+                    )
+                }
+            )
+        validated_data["branch"] = branch
+        return super().create(validated_data)
 
 
 class KitchenInventoryLogSerializer(serializers.ModelSerializer):
@@ -424,6 +499,16 @@ class KitchenInventoryLogSerializer(serializers.ModelSerializer):
         if value < 0:
             raise serializers.ValidationError("Consumed quantity cannot be negative.")
         return value
+
+    def validate_item(self, item):
+        request = self.context.get("request")
+        user = getattr(request, "user", None) if request else None
+        branch_id = getattr(user, "branch_id", None) if user else None
+        if branch_id and item.branch_id != branch_id:
+            raise serializers.ValidationError(
+                "This inventory item does not belong to your branch."
+            )
+        return item
 
     def validate(self, attrs):
         # Warn if more is consumed than is currently in stock (optional guard)

@@ -166,50 +166,52 @@ class CashBalanceSummarySerializer(serializers.Serializer):
     """
     Balance summary serializer.
 
-    total_cash_amount             = full cash amount collected in entries.
-    total_online_amount           = full online amount collected in entries.
+    Cash fields are branch-scoped; online fields are company-wide (shared bank).
+
+    total_cash_amount             = full cash amount collected in entries (branch-scoped).
+    total_online_amount           = full online amount collected across all branches.
     total_cash_available_amount   = full cash + credit settled via cash - vendor payments paid in cash.
     total_online_available_amount = full online + credit settled via online - vendor payments paid online.
     total_credit_amount           = total credit amount given across entries in this period.
-    total_delivery_charge         = sum of delivery charges.
-    total_vendor_paid_amount      = sum of all payments made to vendors.
-    total_vendor_cash_paid        = sum of vendor payments paid in cash.
-    total_vendor_online_paid      = sum of vendor payments paid online.
+    total_delivery_charge         = sum of delivery charges (branch-scoped).
+    total_vendor_paid_amount      = total_vendor_cash_paid + total_vendor_online_paid.
+    total_vendor_cash_paid        = sum of vendor payments paid in cash (branch-scoped).
+    total_vendor_online_paid      = sum of vendor payments paid online (all branches).
     available_balance             = total_cash_available_amount + total_online_available_amount - total_delivery_charge.
     """
 
     total_cash_amount = serializers.FloatField(
-        help_text="Full/gross physical cash amount collected in Cash & Expenditure entries."
+        help_text="Full/gross physical cash collected (branch-scoped)."
     )
     total_online_amount = serializers.FloatField(
-        help_text="Full/gross online amount collected in Cash & Expenditure entries."
+        help_text="Full/gross online collected across all branches (shared bank)."
     )
     total_cash_available_amount = serializers.FloatField(
-        help_text="Available cash amount: full cash + credit settled via cash - vendor payments paid in cash."
+        help_text="Available cash (branch-scoped): full cash + credit settled via cash - cash vendor payments."
     )
     total_online_available_amount = serializers.FloatField(
-        help_text="Available online amount: full online + credit settled via online - vendor payments paid online."
+        help_text="Available online (all branches): full online + credit settled via online - online vendor payments."
     )
     total_credit_amount = serializers.FloatField(
         default=0.0,
-        help_text="Total credit amount given across entries in this period.",
+        help_text="Total credit amount given across entries in this period (branch-scoped).",
     )
     total_delivery_charge = serializers.FloatField(
-        help_text="Sum of all delivery charges."
+        help_text="Sum of all delivery charges (branch-scoped)."
     )
     total_vendor_paid_amount = serializers.FloatField(
         default=0.0,
-        help_text="Sum of all payments made to vendors.",
+        help_text="total_vendor_cash_paid + total_vendor_online_paid.",
     )
     total_vendor_cash_paid = serializers.FloatField(
         default=0.0,
         required=False,
-        help_text="Sum of payments made to vendors in cash.",
+        help_text="Sum of cash vendor payments (branch-scoped).",
     )
     total_vendor_online_paid = serializers.FloatField(
         default=0.0,
         required=False,
-        help_text="Sum of payments made to vendors via online/bank transfer.",
+        help_text="Sum of online/bank vendor payments across all branches.",
     )
     total_available_balance = serializers.FloatField(
         help_text="Net available balance (total_cash_available_amount + total_online_available_amount - total_delivery_charge)."
