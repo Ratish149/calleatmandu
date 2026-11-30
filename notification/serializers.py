@@ -32,6 +32,7 @@ class OrderNotificationSerializer(serializers.ModelSerializer):
             "phone_number",
             "delivery_location",
             "total_amount",
+            "branch_id",
             "items",
             "created_at",
         ]
@@ -49,13 +50,14 @@ class NotificationSerializer(serializers.ModelSerializer):
             "title",
             "message",
             "notification_type",
+            "branch",
             "data",
             "is_read",
             "read_at",
             "created_at",
             "updated_at",
         ]
-        read_only_fields = ["id", "created_at", "updated_at", "read_at"]
+        read_only_fields = ["id", "branch", "created_at", "updated_at", "read_at"]
 
 
 class MarkNotificationReadSerializer(serializers.Serializer):

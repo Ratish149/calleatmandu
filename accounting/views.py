@@ -77,34 +77,15 @@ class CashExpenditureListCreateAPIView(ListCreateAPIView):
             "branch", "created_by", "credit_entry", "credit_entry__credit_owner"
         ).all()
         user = self.request.user
-        if (
-            user
-            and user.is_authenticated
-            and not user.is_superuser
-            and getattr(user, "role", None) != "admin"
-            and getattr(user, "branch_id", None)
-        ):
-            queryset = queryset.filter(branch_id=user.branch_id)
+        branch_id = getattr(user, "branch_id", None)
+        if branch_id:
+            queryset = queryset.filter(branch_id=branch_id)
         return queryset
 
     def list(self, request, *args, **kwargs):
         filtered_qs = self.filter_queryset(self.get_queryset())
 
-        user = request.user
-        branch_id = None
-        if (
-            user
-            and user.is_authenticated
-            and not user.is_superuser
-            and getattr(user, "role", None) != "admin"
-            and getattr(user, "branch_id", None)
-        ):
-            branch_id = user.branch_id
-        elif request.query_params.get("branch"):
-            try:
-                branch_id = int(request.query_params.get("branch"))
-            except (ValueError, TypeError):
-                branch_id = None
+        branch_id = getattr(request.user, "branch_id", None)
 
         # Calculate balance summary for the filtered dataset
         summary_data = get_cash_balance_summary(
@@ -144,14 +125,9 @@ class CashExpenditureRetrieveUpdateDestroyAPIView(RetrieveUpdateDestroyAPIView):
             "branch", "created_by", "credit_entry", "credit_entry__credit_owner"
         ).all()
         user = self.request.user
-        if (
-            user
-            and user.is_authenticated
-            and not user.is_superuser
-            and getattr(user, "role", None) != "admin"
-            and getattr(user, "branch_id", None)
-        ):
-            queryset = queryset.filter(branch_id=user.branch_id)
+        branch_id = getattr(user, "branch_id", None)
+        if branch_id:
+            queryset = queryset.filter(branch_id=branch_id)
         return queryset
 
 
@@ -183,33 +159,14 @@ class CashBalanceSummaryAPIView(GenericAPIView):
     def get_queryset(self):
         queryset = CashExpenditure.objects.all()
         user = self.request.user
-        if (
-            user
-            and user.is_authenticated
-            and not user.is_superuser
-            and getattr(user, "role", None) != "admin"
-            and getattr(user, "branch_id", None)
-        ):
-            queryset = queryset.filter(branch_id=user.branch_id)
+        branch_id = getattr(user, "branch_id", None)
+        if branch_id:
+            queryset = queryset.filter(branch_id=branch_id)
         return queryset
 
     def get(self, request, *args, **kwargs):
         filtered_qs = self.filter_queryset(self.get_queryset())
-        user = request.user
-        branch_id = None
-        if (
-            user
-            and user.is_authenticated
-            and not user.is_superuser
-            and getattr(user, "role", None) != "admin"
-            and getattr(user, "branch_id", None)
-        ):
-            branch_id = user.branch_id
-        elif request.query_params.get("branch"):
-            try:
-                branch_id = int(request.query_params.get("branch"))
-            except (ValueError, TypeError):
-                branch_id = None
+        branch_id = getattr(request.user, "branch_id", None)
 
         summary = get_cash_balance_summary(
             queryset=filtered_qs,
@@ -241,14 +198,9 @@ class VendorListCreateAPIView(ListCreateAPIView):
     def get_queryset(self):
         user = self.request.user
         queryset = Vendor.objects.select_related("branch").all()
-        if (
-            user
-            and user.is_authenticated
-            and not user.is_superuser
-            and getattr(user, "role", None) != "admin"
-            and getattr(user, "branch_id", None)
-        ):
-            queryset = queryset.filter(branch_id=user.branch_id)
+        branch_id = getattr(user, "branch_id", None)
+        if branch_id:
+            queryset = queryset.filter(branch_id=branch_id)
         return queryset
 
 
@@ -263,14 +215,9 @@ class VendorRetrieveUpdateDestroyAPIView(RetrieveUpdateDestroyAPIView):
     def get_queryset(self):
         user = self.request.user
         queryset = Vendor.objects.select_related("branch").all()
-        if (
-            user
-            and user.is_authenticated
-            and not user.is_superuser
-            and getattr(user, "role", None) != "admin"
-            and getattr(user, "branch_id", None)
-        ):
-            queryset = queryset.filter(branch_id=user.branch_id)
+        branch_id = getattr(user, "branch_id", None)
+        if branch_id:
+            queryset = queryset.filter(branch_id=branch_id)
         return queryset
 
 
@@ -297,14 +244,9 @@ class VendorTransactionListCreateAPIView(ListCreateAPIView):
         queryset = VendorTransaction.objects.select_related(
             "vendor", "branch", "created_by"
         ).all()
-        if (
-            user
-            and user.is_authenticated
-            and not user.is_superuser
-            and getattr(user, "role", None) != "admin"
-            and getattr(user, "branch_id", None)
-        ):
-            queryset = queryset.filter(branch_id=user.branch_id)
+        branch_id = getattr(user, "branch_id", None)
+        if branch_id:
+            queryset = queryset.filter(branch_id=branch_id)
         return queryset
 
     def list(self, request, *args, **kwargs):
@@ -340,14 +282,9 @@ class VendorTransactionRetrieveUpdateDestroyAPIView(RetrieveUpdateDestroyAPIView
         queryset = VendorTransaction.objects.select_related(
             "vendor", "branch", "created_by"
         ).all()
-        if (
-            user
-            and user.is_authenticated
-            and not user.is_superuser
-            and getattr(user, "role", None) != "admin"
-            and getattr(user, "branch_id", None)
-        ):
-            queryset = queryset.filter(branch_id=user.branch_id)
+        branch_id = getattr(user, "branch_id", None)
+        if branch_id:
+            queryset = queryset.filter(branch_id=branch_id)
         return queryset
 
 
@@ -379,14 +316,9 @@ class VendorTransactionSummaryAPIView(GenericAPIView):
     def get_queryset(self):
         user = self.request.user
         queryset = VendorTransaction.objects.all()
-        if (
-            user
-            and user.is_authenticated
-            and not user.is_superuser
-            and getattr(user, "role", None) != "admin"
-            and getattr(user, "branch_id", None)
-        ):
-            queryset = queryset.filter(branch_id=user.branch_id)
+        branch_id = getattr(user, "branch_id", None)
+        if branch_id:
+            queryset = queryset.filter(branch_id=branch_id)
         return queryset
 
     def get(self, request, *args, **kwargs):
@@ -428,11 +360,7 @@ class VendorSummaryAPIView(GenericAPIView):
             int(vendor_param) if vendor_param and str(vendor_param).isdigit() else None
         )
 
-        branch_param = params.get("branch")
-        branch_id = (
-            int(branch_param) if branch_param and str(branch_param).isdigit() else None
-        )
-
+        branch_id = getattr(request.user, "branch_id", None)
         start_date = params.get("start_date")
         end_date = params.get("end_date")
         search = params.get("search")
@@ -470,14 +398,9 @@ class CreditOwnerListCreateAPIView(ListCreateAPIView):
     def get_queryset(self):
         user = self.request.user
         queryset = CreditOwner.objects.select_related("branch").all()
-        if (
-            user
-            and user.is_authenticated
-            and not user.is_superuser
-            and getattr(user, "role", None) != "admin"
-            and getattr(user, "branch_id", None)
-        ):
-            queryset = queryset.filter(branch_id=user.branch_id)
+        branch_id = getattr(user, "branch_id", None)
+        if branch_id:
+            queryset = queryset.filter(branch_id=branch_id)
         return queryset
 
 
@@ -493,14 +416,9 @@ class CreditOwnerRetrieveUpdateDestroyAPIView(RetrieveUpdateDestroyAPIView):
     def get_queryset(self):
         user = self.request.user
         queryset = CreditOwner.objects.select_related("branch").all()
-        if (
-            user
-            and user.is_authenticated
-            and not user.is_superuser
-            and getattr(user, "role", None) != "admin"
-            and getattr(user, "branch_id", None)
-        ):
-            queryset = queryset.filter(branch_id=user.branch_id)
+        branch_id = getattr(user, "branch_id", None)
+        if branch_id:
+            queryset = queryset.filter(branch_id=branch_id)
         return queryset
 
     def perform_destroy(self, instance):
@@ -519,16 +437,14 @@ class CreditOwnerSummaryAPIView(GenericAPIView):
     permission_classes = [IsStaffOrOperationalRole]
 
     def get(self, request, *args, **kwargs):
-        branch_id = request.query_params.get("branch")
         owner_id = request.query_params.get("owner_id")
         start_date = request.query_params.get("start_date")
         end_date = request.query_params.get("end_date")
+        branch_id = getattr(request.user, "branch_id", None)
 
         summary = get_credit_owner_summary_report(
             owner_id=int(owner_id) if owner_id and str(owner_id).isdigit() else None,
-            branch_id=int(branch_id)
-            if branch_id and str(branch_id).isdigit()
-            else None,
+            branch_id=branch_id,
             start_date=start_date,
             end_date=end_date,
             user=request.user,
@@ -572,14 +488,9 @@ class CreditEntryListAPIView(ListCreateAPIView):
         queryset = CreditEntry.objects.select_related(
             "cash_entry", "branch", "created_by", "settlement", "credit_owner"
         ).all()
-        if (
-            user
-            and user.is_authenticated
-            and not user.is_superuser
-            and getattr(user, "role", None) != "admin"
-            and getattr(user, "branch_id", None)
-        ):
-            queryset = queryset.filter(branch_id=user.branch_id)
+        branch_id = getattr(user, "branch_id", None)
+        if branch_id:
+            queryset = queryset.filter(branch_id=branch_id)
         return queryset
 
 
@@ -597,14 +508,9 @@ class CreditEntryRetrieveUpdateDestroyAPIView(RetrieveUpdateDestroyAPIView):
         queryset = CreditEntry.objects.select_related(
             "cash_entry", "branch", "created_by", "settlement", "credit_owner"
         ).all()
-        if (
-            user
-            and user.is_authenticated
-            and not user.is_superuser
-            and getattr(user, "role", None) != "admin"
-            and getattr(user, "branch_id", None)
-        ):
-            queryset = queryset.filter(branch_id=user.branch_id)
+        branch_id = getattr(user, "branch_id", None)
+        if branch_id:
+            queryset = queryset.filter(branch_id=branch_id)
         return queryset
 
 
@@ -632,14 +538,9 @@ class CreditSettleAPIView(GenericAPIView):
     def get_object(self):
         user = self.request.user
         queryset = CreditEntry.objects.select_related("settlement").all()
-        if (
-            user
-            and user.is_authenticated
-            and not user.is_superuser
-            and getattr(user, "role", None) != "admin"
-            and getattr(user, "branch_id", None)
-        ):
-            queryset = queryset.filter(branch_id=user.branch_id)
+        branch_id = getattr(user, "branch_id", None)
+        if branch_id:
+            queryset = queryset.filter(branch_id=branch_id)
         return queryset.get(pk=self.kwargs["pk"])
 
     def post(self, request, *args, **kwargs):
@@ -684,23 +585,8 @@ class CreditStatsAPIView(GenericAPIView):
     serializer_class = CreditStatsSerializer
 
     def get(self, request, *args, **kwargs):
-        user = request.user
         params = request.query_params
-
-        branch_id = None
-        if (
-            user
-            and user.is_authenticated
-            and not user.is_superuser
-            and getattr(user, "role", None) != "admin"
-            and getattr(user, "branch_id", None)
-        ):
-            branch_id = user.branch_id
-        elif params.get("branch"):
-            try:
-                branch_id = int(params.get("branch"))
-            except (ValueError, TypeError):
-                branch_id = None
+        branch_id = getattr(request.user, "branch_id", None)
 
         stats = get_credit_stats(
             branch_id=branch_id,

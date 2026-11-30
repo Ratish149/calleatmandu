@@ -51,20 +51,7 @@ class DashboardStatsAPIView(GenericAPIView):
     serializer_class = DashboardStatsSerializer
 
     def get(self, request, *args, **kwargs):
-        user = request.user
-        branch_id = None
-        if (
-            user
-            and user.is_authenticated
-            and not user.is_superuser
-            and getattr(user, "role", None) != "admin"
-        ):
-            branch_id = getattr(user, "branch_id", None)
-        elif request.query_params.get("branch"):
-            branch_param = request.query_params.get("branch")
-            if branch_param and str(branch_param).isdigit():
-                branch_id = int(branch_param)
-
+        branch_id = getattr(request.user, "branch_id", None)
         target_date = request.query_params.get("date")
 
         stats_data = get_dashboard_stats(branch_id=branch_id, target_date=target_date)
@@ -89,9 +76,9 @@ class SalesStatsAPIView(GenericAPIView):
 
     def get_queryset(self):
         queryset = Order.objects.filter(only_save=False)
-        user = self.request.user
-        if user and user.is_authenticated and getattr(user, "branch_id", None):
-            queryset = queryset.filter(branch_id=user.branch_id)
+        branch_id = getattr(self.request.user, "branch_id", None)
+        if branch_id:
+            queryset = queryset.filter(branch_id=branch_id)
         return queryset
 
     def get(self, request, *args, **kwargs):
@@ -116,8 +103,7 @@ class BestSellerProductsAPIView(GenericAPIView):
     serializer_class = BestSellerStatsSerializer
 
     def get(self, request, *args, **kwargs):
-        user = request.user
-        branch_id = getattr(user, "branch_id", None)
+        branch_id = getattr(request.user, "branch_id", None)
 
         try:
             limit = int(request.query_params.get("limit", 5))
@@ -162,9 +148,9 @@ class PeakOrderHoursAPIView(GenericAPIView):
 
     def get_queryset(self):
         queryset = Order.objects.filter(only_save=False)
-        user = self.request.user
-        if user and user.is_authenticated and getattr(user, "branch_id", None):
-            queryset = queryset.filter(branch_id=user.branch_id)
+        branch_id = getattr(self.request.user, "branch_id", None)
+        if branch_id:
+            queryset = queryset.filter(branch_id=branch_id)
         return queryset
 
     def get(self, request, *args, **kwargs):
@@ -188,9 +174,9 @@ class OrderAnalyticsAPIView(GenericAPIView):
 
     def get_queryset(self):
         queryset = Order.objects.filter(only_save=False)
-        user = self.request.user
-        if user and user.is_authenticated and getattr(user, "branch_id", None):
-            queryset = queryset.filter(branch_id=user.branch_id)
+        branch_id = getattr(self.request.user, "branch_id", None)
+        if branch_id:
+            queryset = queryset.filter(branch_id=branch_id)
         return queryset
 
     def get(self, request, *args, **kwargs):
@@ -219,20 +205,12 @@ class RevenueBreakdownAPIView(GenericAPIView):
     filterset_class = RevenueBreakdownFilter
 
     def get_queryset(self):
-        queryset = Order.objects.exclude(status=Order.OrderStatus.CANCELLED).filter(only_save=False)
-        user = self.request.user
-        if (
-            user
-            and user.is_authenticated
-            and not user.is_superuser
-            and getattr(user, "role", None) != "admin"
-            and getattr(user, "branch_id", None)
-        ):
-            queryset = queryset.filter(branch_id=user.branch_id)
-        elif self.request.query_params.get("branch"):
-            branch_param = self.request.query_params.get("branch")
-            if branch_param and str(branch_param).isdigit():
-                queryset = queryset.filter(branch_id=int(branch_param))
+        queryset = Order.objects.exclude(status=Order.OrderStatus.CANCELLED).filter(
+            only_save=False
+        )
+        branch_id = getattr(self.request.user, "branch_id", None)
+        if branch_id:
+            queryset = queryset.filter(branch_id=branch_id)
         return queryset
 
     def get(self, request, *args, **kwargs):

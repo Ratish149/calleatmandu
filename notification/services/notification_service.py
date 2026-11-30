@@ -25,6 +25,7 @@ class NotificationService:
         message: str = "",
         notification_type: str = "order_update",
         data: Optional[dict] = None,
+        branch=None,
     ) -> Notification:
         """
         Creates and saves a Notification record to database, then broadcasts over WebSocket.
@@ -37,6 +38,7 @@ class NotificationService:
             message=message,
             notification_type=notification_type,
             data=data,
+            branch=branch,
         )
 
         cls._broadcast_via_websocket(notification)
@@ -46,6 +48,7 @@ class NotificationService:
     def _broadcast_via_websocket(cls, notification: Notification) -> bool:
         """
         Helper method to push real-time notification payload over WebSocket channel layer.
+        Broadcasts to the global group and the branch-specific group when available.
         """
         try:
             channel_layer = get_channel_layer()
@@ -58,11 +61,16 @@ class NotificationService:
                         "title": notification.title,
                         "message": notification.message,
                         "notification_type": notification.notification_type,
+                        "branch_id": notification.branch_id,
                         "data": notification.data,
                         "created_at": notification.created_at.isoformat(),
                     },
                 }
-                async_to_sync(channel_layer.group_send)("order_notifications", payload)
+                groups = ["order_notifications"]
+                if notification.branch_id:
+                    groups.append(f"order_notifications_{notification.branch_id}")
+                for group in groups:
+                    async_to_sync(channel_layer.group_send)(group, payload)
                 logger.info(
                     "Broadcasted notification ID %s via WebSocket", notification.id
                 )
@@ -98,6 +106,7 @@ class NotificationService:
             message=message,
             notification_type="order_placed",
             data=order_data,
+            branch=getattr(order, "branch", None),
         )
         return notification is not None
 
@@ -107,12 +116,16 @@ class NotificationService:
         notification_id: Optional[int] = None,
         notification_ids: Optional[List[int]] = None,
         mark_all: bool = False,
+        branch_id: Optional[int] = None,
     ) -> Tuple[int, int]:
         """
         Marks single notification, multiple notifications, or all notifications as read.
+        Scoped to branch_id when provided.
         Returns a tuple of (updated_count, unread_count).
         """
         qs = Notification.objects.filter(is_read=False)
+        if branch_id:
+            qs = qs.filter(branch_id=branch_id)
 
         if mark_all:
             # Mark all unread notifications as read
@@ -130,5 +143,5 @@ class NotificationService:
         else:
             updated_count = 0
 
-        unread_count = NotificationSelector.get_unread_count()
+        unread_count = NotificationSelector.get_unread_count(branch_id=branch_id)
         return updated_count, unread_count

@@ -852,7 +852,9 @@ class OrderService:
                     "order_number": order.order_number,
                     "status": order.status,
                     "rider_id": rider.id if rider else None,
+                    "branch_id": getattr(order, "branch_id", None),
                 },
+                branch=getattr(order, "branch", None),
             )
         )
 
@@ -908,7 +910,9 @@ class OrderService:
                         "order_number": order.order_number,
                         "status": order.status,
                         "old_status": old_status,
+                        "branch_id": getattr(order, "branch_id", None),
                     },
+                    branch=getattr(order, "branch", None),
                 )
             )
 

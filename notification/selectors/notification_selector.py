@@ -11,32 +11,45 @@ class NotificationSelector:
     """
 
     @staticmethod
-    def get_all_notifications() -> QuerySet[Notification]:
+    def get_all_notifications(branch_id: Optional[int] = None) -> QuerySet[Notification]:
         """
-        Returns all system notifications optimized with .only().
+        Returns notifications for the given branch, optimized with .only().
         """
-        return Notification.objects.only(
+        qs = Notification.objects.only(
             "id",
             "title",
             "message",
             "notification_type",
+            "branch_id",
             "data",
             "is_read",
             "read_at",
             "created_at",
             "updated_at",
         )
+        if branch_id:
+            qs = qs.filter(branch_id=branch_id)
+        return qs
 
     @staticmethod
-    def get_unread_count() -> int:
+    def get_unread_count(branch_id: Optional[int] = None) -> int:
         """
-        Returns total count of unread notifications.
+        Returns total count of unread notifications for the given branch.
         """
-        return Notification.objects.filter(is_read=False).count()
+        qs = Notification.objects.filter(is_read=False)
+        if branch_id:
+            qs = qs.filter(branch_id=branch_id)
+        return qs.count()
 
     @staticmethod
-    def get_notification_by_id(notification_id: int) -> Optional[Notification]:
+    def get_notification_by_id(
+        notification_id: int,
+        branch_id: Optional[int] = None,
+    ) -> Optional[Notification]:
         """
-        Fetches a single notification by ID.
+        Fetches a single notification by ID, optionally scoped to a branch.
         """
-        return Notification.objects.filter(id=notification_id).first()
+        qs = Notification.objects.filter(id=notification_id)
+        if branch_id:
+            qs = qs.filter(branch_id=branch_id)
+        return qs.first()

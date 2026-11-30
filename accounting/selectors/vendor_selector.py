@@ -85,17 +85,12 @@ def get_vendor_summary_report(
     """
     queryset = VendorTransaction.objects.select_related("vendor", "branch").all()
 
-    # Apply branch restrictions based on user permissions or query param
-    if (
-        user
-        and user.is_authenticated
-        and not user.is_superuser
-        and getattr(user, "role", None) != "admin"
-        and getattr(user, "branch_id", None)
-    ):
-        queryset = queryset.filter(branch_id=user.branch_id)
-    elif branch_id:
-        queryset = queryset.filter(branch_id=branch_id)
+    # Always scope to the authenticated user's branch when available
+    resolved_branch_id = getattr(user, "branch_id", None) if user else None
+    if resolved_branch_id is None:
+        resolved_branch_id = branch_id
+    if resolved_branch_id:
+        queryset = queryset.filter(branch_id=resolved_branch_id)
 
     # Filter by specific vendor if provided
     vendor_obj = None

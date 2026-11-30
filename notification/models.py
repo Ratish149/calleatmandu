@@ -13,6 +13,14 @@ class Notification(models.Model):
         default="order_update",
         db_index=True,
     )
+    branch = models.ForeignKey(
+        "user_account.Branch",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="notifications",
+        help_text="Branch this notification belongs to.",
+    )
     data = models.JSONField(default=dict, blank=True)
     is_read = models.BooleanField(default=False, db_index=True)
     read_at = models.DateTimeField(null=True, blank=True)
@@ -24,6 +32,7 @@ class Notification(models.Model):
         indexes = [
             models.Index(fields=["is_read", "created_at"]),
             models.Index(fields=["notification_type", "is_read"]),
+            models.Index(fields=["branch", "is_read", "created_at"]),
         ]
 
     def __str__(self):

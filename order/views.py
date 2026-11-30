@@ -595,7 +595,8 @@ class ActivityLogListCreateAPIView(ListCreateAPIView):
     ]
 
     def get_queryset(self):
-        return get_activity_logs_queryset()
+        branch_id = getattr(self.request.user, "branch_id", None)
+        return get_activity_logs_queryset(branch_id=branch_id)
 
 
 class ActivityLogRetrieveUpdateDestroyAPIView(RetrieveUpdateDestroyAPIView):
@@ -607,7 +608,8 @@ class ActivityLogRetrieveUpdateDestroyAPIView(RetrieveUpdateDestroyAPIView):
     serializer_class = ActivityLogSerializer
 
     def get_queryset(self):
-        return get_activity_logs_queryset()
+        branch_id = getattr(self.request.user, "branch_id", None)
+        return get_activity_logs_queryset(branch_id=branch_id)
 
 
 class OrderActivityLogListAPIView(ListAPIView):
@@ -623,7 +625,8 @@ class OrderActivityLogListAPIView(ListAPIView):
         order_number = self.kwargs.get("order_number")
         if not order_number:
             raise NotFound("Order number is required.")
-        return get_order_activity_logs_queryset(order_number)
+        branch_id = getattr(self.request.user, "branch_id", None)
+        return get_order_activity_logs_queryset(order_number, branch_id=branch_id)
 
 
 class OrderConfigAPIView(RetrieveUpdateAPIView):

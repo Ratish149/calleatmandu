@@ -25,16 +25,11 @@ def get_credit_owner_summary_report(
         "credit_owner", "cash_entry", "branch"
     ).all()
 
-    if (
-        user
-        and user.is_authenticated
-        and not user.is_superuser
-        and getattr(user, "role", None) != "admin"
-    ):
-        if getattr(user, "branch_id", None):
-            entries_qs = entries_qs.filter(branch_id=user.branch_id)
-    elif branch_id:
-        entries_qs = entries_qs.filter(branch_id=branch_id)
+    resolved_branch_id = getattr(user, "branch_id", None) if user else None
+    if resolved_branch_id is None:
+        resolved_branch_id = branch_id
+    if resolved_branch_id:
+        entries_qs = entries_qs.filter(branch_id=resolved_branch_id)
 
     if owner_id:
         entries_qs = entries_qs.filter(credit_owner_id=owner_id)
@@ -72,16 +67,8 @@ def get_credit_owner_summary_report(
     remaining_due = round(total_credit - total_settled, 2)
 
     owners_qs = CreditOwner.objects.all()
-    if (
-        user
-        and user.is_authenticated
-        and not user.is_superuser
-        and getattr(user, "role", None) != "admin"
-    ):
-        if getattr(user, "branch_id", None):
-            owners_qs = owners_qs.filter(branch_id=user.branch_id)
-    elif branch_id:
-        owners_qs = owners_qs.filter(branch_id=branch_id)
+    if resolved_branch_id:
+        owners_qs = owners_qs.filter(branch_id=resolved_branch_id)
 
     return {
         "total_credit_amount": total_credit,
@@ -93,7 +80,7 @@ def get_credit_owner_summary_report(
         "total_owners_count": owners_qs.count(),
         "active_owners_count": owners_qs.count(),
         "owner_id": owner_id,
-        "branch_id": branch_id,
+        "branch_id": resolved_branch_id,
         "start_date": start_date,
         "end_date": end_date,
     }

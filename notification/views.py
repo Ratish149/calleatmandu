@@ -27,7 +27,9 @@ class NotificationPagination(PageNumberPagination):
     max_page_size = 100
 
     def get_paginated_response(self, data):
-        unread_count = NotificationSelector.get_unread_count()
+        branch_id = getattr(getattr(self, "request", None), "user", None)
+        branch_id = getattr(branch_id, "branch_id", None) if branch_id else None
+        unread_count = NotificationSelector.get_unread_count(branch_id=branch_id)
         return Response({
             "count": self.page.paginator.count,
             "unread_count": unread_count,
@@ -43,6 +45,7 @@ class NotificationListAPIView(ListAPIView):
     """
     List system notifications with optional status/type filtering and search.
     Supports offline retrieval of historical notifications with custom pagination.
+    Scoped to the authenticated user's branch.
     """
 
     serializer_class = NotificationSerializer
@@ -54,19 +57,22 @@ class NotificationListAPIView(ListAPIView):
     ordering = ["-created_at"]
 
     def get_queryset(self):
-        return NotificationSelector.get_all_notifications()
+        branch_id = getattr(self.request.user, "branch_id", None)
+        return NotificationSelector.get_all_notifications(branch_id=branch_id)
 
 
 class NotificationDetailAPIView(RetrieveUpdateDestroyAPIView):
     """
     Retrieve, update, or delete a single notification.
+    Scoped to the authenticated user's branch.
     """
 
     serializer_class = NotificationSerializer
     permission_classes = [AllowAny]
 
     def get_queryset(self):
-        return NotificationSelector.get_all_notifications()
+        branch_id = getattr(self.request.user, "branch_id", None)
+        return NotificationSelector.get_all_notifications(branch_id=branch_id)
 
 
 class NotificationMarkReadAPIView(APIView):
@@ -76,6 +82,7 @@ class NotificationMarkReadAPIView(APIView):
     - Single ID: {"notification_id": 10}
     - Multiple IDs: {"notification_ids": [10, 11, 12]}
     - All notifications: {"mark_all": true}
+    Scoped to the authenticated user's branch.
     """
 
     permission_classes = [AllowAny]
@@ -87,11 +94,13 @@ class NotificationMarkReadAPIView(APIView):
         notification_id = serializer.validated_data.get("notification_id")
         notification_ids = serializer.validated_data.get("notification_ids")
         mark_all = serializer.validated_data.get("mark_all", False)
+        branch_id = getattr(request.user, "branch_id", None)
 
         updated_count, unread_count = NotificationService.mark_notifications_as_read(
             notification_id=notification_id,
             notification_ids=notification_ids,
             mark_all=mark_all,
+            branch_id=branch_id,
         )
 
         return Response(
