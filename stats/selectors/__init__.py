@@ -13,11 +13,13 @@ from stats.selectors.sales_stats_selector import get_daily_sales_stats
 from stats.selectors.stats_selector import (
     get_dashboard_stats,
     get_night_service_shift_range,
+    resolve_stats_date_range,
 )
 
 __all__ = [
     "get_dashboard_stats",
     "get_night_service_shift_range",
+    "resolve_stats_date_range",
     "get_daily_sales_stats",
     "get_best_seller_products",
     "get_best_seller_categories",

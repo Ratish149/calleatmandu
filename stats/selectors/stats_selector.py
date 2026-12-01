@@ -8,6 +8,20 @@ from django.utils import timezone
 from order.models import Order, OrderItem
 
 
+def _parse_date(value: Optional[Union[datetime, str]]):
+    """Parse YYYY-MM-DD string or date/datetime into a date, else None."""
+    if value is None:
+        return None
+    if isinstance(value, str):
+        try:
+            return datetime.strptime(value.strip(), "%Y-%m-%d").date()
+        except (ValueError, TypeError):
+            return None
+    if hasattr(value, "year") and hasattr(value, "month") and hasattr(value, "day"):
+        return value.date() if isinstance(value, datetime) else value
+    return None
+
+
 def get_night_service_shift_range(
     target_date: Optional[Union[datetime, str]] = None,
 ) -> Tuple[datetime, datetime]:
@@ -29,20 +43,7 @@ def get_night_service_shift_range(
     tz = timezone.get_current_timezone()
     now_local = timezone.localtime(timezone.now(), tz)
 
-    parsed_date = None
-    if isinstance(target_date, str):
-        try:
-            parsed_date = datetime.strptime(target_date.strip(), "%Y-%m-%d").date()
-        except (ValueError, TypeError):
-            parsed_date = None
-    elif (
-        hasattr(target_date, "year")
-        and hasattr(target_date, "month")
-        and hasattr(target_date, "day")
-    ):
-        parsed_date = (
-            target_date.date() if isinstance(target_date, datetime) else target_date
-        )
+    parsed_date = _parse_date(target_date)
 
     if parsed_date:
         shift_date = parsed_date
@@ -63,22 +64,51 @@ def get_night_service_shift_range(
     return start_dt, end_dt
 
 
+def resolve_stats_date_range(
+    start_date: Optional[Union[datetime, str]] = None,
+    end_date: Optional[Union[datetime, str]] = None,
+):
+    """
+    Resolve start/end dates for dashboard stats.
+    Defaults to the current calendar month (1st → today) when neither is provided.
+    """
+    today = timezone.localtime(timezone.now()).date()
+    parsed_start = _parse_date(start_date)
+    parsed_end = _parse_date(end_date)
+
+    if parsed_start is None and parsed_end is None:
+        parsed_start = today.replace(day=1)
+        parsed_end = today
+    elif parsed_start is None:
+        parsed_start = parsed_end.replace(day=1) if parsed_end else today.replace(day=1)
+    elif parsed_end is None:
+        parsed_end = today
+
+    if parsed_start > parsed_end:
+        parsed_start, parsed_end = parsed_end, parsed_start
+
+    return parsed_start, parsed_end
+
+
 def get_dashboard_stats(
     branch_id: Optional[int] = None,
     target_date: Optional[Union[datetime, str]] = None,
+    start_date: Optional[Union[datetime, str]] = None,
+    end_date: Optional[Union[datetime, str]] = None,
 ) -> Dict[str, Any]:
     """
     Selector to aggregate dashboard statistics:
     - total_orders_today: Count of orders created during the night service shift (6:00 PM to 4:00 AM next day).
       In daytime / afternoon, reflects the night service that started yesterday at 18:00.
     - total_revenue_today: Sum of revenue from non-cancelled orders created during the night service shift.
-    - total_revenue: Total sum of revenue (excluding CANCELLED orders).
-    - total_profit: Total profit calculated from revenue minus product cost price (excluding CANCELLED orders).
-    - total_orders: Total count of all orders.
-    - shift_start: Datetime of the shift start (6:00 PM).
-    - shift_end: Datetime of the shift end (4:00 AM next day).
+    - total_revenue / total_profit / total_orders: scoped to start_date–end_date (defaults to current month).
+    - shift_start / shift_end: night service shift window used for "today" metrics.
+    - start_date / end_date: the applied range for the totals.
     """
     start_dt, end_dt = get_night_service_shift_range(target_date=target_date)
+    range_start, range_end = resolve_stats_date_range(
+        start_date=start_date, end_date=end_date
+    )
 
     order_qs = Order.objects.filter(only_save=False)
     if branch_id:
@@ -92,7 +122,12 @@ def get_dashboard_stats(
     ).aggregate(total=Sum("total_amount"))
     total_revenue_today = round(float(today_revenue_aggregate["total"] or 0.0), 2)
 
-    revenue_aggregate = order_qs.exclude(status=Order.OrderStatus.CANCELLED).aggregate(
+    range_qs = order_qs.filter(
+        created_at__date__gte=range_start,
+        created_at__date__lte=range_end,
+    )
+
+    revenue_aggregate = range_qs.exclude(status=Order.OrderStatus.CANCELLED).aggregate(
         total=Sum("total_amount")
     )
     total_revenue = round(float(revenue_aggregate["total"] or 0.0), 2)
@@ -102,12 +137,12 @@ def get_dashboard_stats(
         output_field=FloatField(),
     )
     cost_aggregate = OrderItem.objects.filter(
-        order__in=order_qs.exclude(status=Order.OrderStatus.CANCELLED)
+        order__in=range_qs.exclude(status=Order.OrderStatus.CANCELLED)
     ).aggregate(total_cost=Coalesce(Sum(cost_expr), 0.0))
     total_cost = round(float(cost_aggregate["total_cost"] or 0.0), 2)
     total_profit = round(total_revenue - total_cost, 2)
 
-    total_orders = order_qs.count()
+    total_orders = range_qs.count()
 
     return {
         "total_orders_today": total_orders_today,
@@ -117,4 +152,6 @@ def get_dashboard_stats(
         "total_orders": total_orders,
         "shift_start": start_dt,
         "shift_end": end_dt,
+        "start_date": range_start.isoformat(),
+        "end_date": range_end.isoformat(),
     }

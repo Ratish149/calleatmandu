@@ -18,6 +18,14 @@ class DashboardStatsSerializer(serializers.Serializer):
         required=False,
         help_text="End timestamp of the night service shift (4:00 AM next day).",
     )
+    start_date = serializers.CharField(
+        required=False,
+        help_text="Applied start date for totals (YYYY-MM-DD). Defaults to 1st of current month.",
+    )
+    end_date = serializers.CharField(
+        required=False,
+        help_text="Applied end date for totals (YYYY-MM-DD). Defaults to today.",
+    )
 
 
 class DailySalesItemSerializer(serializers.Serializer):

@@ -20,6 +20,7 @@ from stats.selectors import (
     get_order_analytics,
     get_peak_order_hours,
     get_revenue_breakdown_stats,
+    resolve_stats_date_range,
 )
 from stats.serializers import (
     BestSellerCategorySerializer,
@@ -39,12 +40,14 @@ class DashboardStatsAPIView(GenericAPIView):
     API View to retrieve dashboard summary statistics:
     - total_orders_today (calculated for night service: 6:00 PM to 4:00 AM next day)
     - total_revenue_today (calculated for night service: 6:00 PM to 4:00 AM next day)
-    - total_revenue
-    - total_profit
-    - total_orders
-    - shift_start
-    - shift_end
-    Supports optional `date` query parameter (YYYY-MM-DD) to query a specific night service shift.
+    - total_revenue / total_profit / total_orders (scoped to date range)
+    - shift_start / shift_end
+    - start_date / end_date (applied range)
+
+    Query params:
+    - date: YYYY-MM-DD — optional night-service shift day for "today" metrics
+    - start_date: YYYY-MM-DD — range start for totals (defaults to 1st of current month)
+    - end_date: YYYY-MM-DD — range end for totals (defaults to today)
     """
 
     permission_classes = [IsStaffOrOperationalRole]
@@ -53,19 +56,26 @@ class DashboardStatsAPIView(GenericAPIView):
     def get(self, request, *args, **kwargs):
         branch_id = getattr(request.user, "branch_id", None)
         target_date = request.query_params.get("date")
+        start_date = request.query_params.get("start_date")
+        end_date = request.query_params.get("end_date")
 
-        stats_data = get_dashboard_stats(branch_id=branch_id, target_date=target_date)
+        stats_data = get_dashboard_stats(
+            branch_id=branch_id,
+            target_date=target_date,
+            start_date=start_date,
+            end_date=end_date,
+        )
         serializer = self.get_serializer(stats_data)
         return Response(serializer.data, status=status.HTTP_200_OK)
 
 
 class SalesStatsAPIView(GenericAPIView):
     """
-    API View to retrieve daily sales breakdown (total orders and total revenue per day).
-    Defaults to current month daily stats if no filter parameters are passed.
+    API View to retrieve sales breakdown (total orders and total revenue).
+    Defaults to monthly aggregation over the last 12 months when no filters are passed.
     Supports filters:
-    - period: 'daily' (current month), 'weekly' (last 7 days), 'monthly' (last 30 days)
-    - start_date: YYYY-MM-DD
+    - period: 'daily' (current month by day), 'weekly' (last 12 weeks), 'monthly' (last 12 months / default)
+    - start_date: YYYY-MM-DD (custom range; when set, period only controls grouping)
     - end_date: YYYY-MM-DD
     """
 
@@ -83,7 +93,7 @@ class SalesStatsAPIView(GenericAPIView):
 
     def get(self, request, *args, **kwargs):
         filtered_qs = self.filter_queryset(self.get_queryset())
-        period = request.query_params.get("period", "daily")
+        period = request.query_params.get("period", "monthly")
         sales_data = get_daily_sales_stats(filtered_qs, period=period)
         serializer = self.get_serializer(sales_data, many=True)
         return Response(serializer.data, status=status.HTTP_200_OK)
@@ -134,10 +144,10 @@ class BestSellerProductsAPIView(GenericAPIView):
 class PeakOrderHoursAPIView(GenericAPIView):
     """
     API View to retrieve peak order hours (total orders and total revenue grouped by hour 0-23).
-    Defaults to this week's data if no filter parameters are passed.
+    Defaults to the current calendar month if no filter parameters are passed.
     Supports filters:
-    - period: 'weekly' (last 7 days / default), 'daily' (current month), 'monthly' (last 30 days)
-    - start_date: YYYY-MM-DD
+    - period: 'daily' (current month), 'weekly' (last 7 days), 'monthly' (last 30 days / default)
+    - start_date: YYYY-MM-DD (custom range; when set, period is ignored for filtering)
     - end_date: YYYY-MM-DD
     """
 
@@ -195,8 +205,8 @@ class RevenueBreakdownAPIView(GenericAPIView):
     - total_orders: Total count of non-cancelled orders.
     - total_amount: Overall revenue.
     Filters:
-    - start_date: YYYY-MM-DD (Filter starting from this date)
-    - end_date: YYYY-MM-DD (Filter up to this date)
+    - start_date: YYYY-MM-DD (Filter starting from this date; defaults to 1st of current month)
+    - end_date: YYYY-MM-DD (Filter up to this date; defaults to today)
     """
 
     permission_classes = [IsStaffOrOperationalRole]
@@ -215,13 +225,15 @@ class RevenueBreakdownAPIView(GenericAPIView):
 
     def get(self, request, *args, **kwargs):
         filtered_orders = self.filter_queryset(self.get_queryset())
-        start_date = request.query_params.get("start_date")
-        end_date = request.query_params.get("end_date")
+        range_start, range_end = resolve_stats_date_range(
+            start_date=request.query_params.get("start_date"),
+            end_date=request.query_params.get("end_date"),
+        )
 
         stats_data = get_revenue_breakdown_stats(
             orders_qs=filtered_orders,
-            start_date=start_date,
-            end_date=end_date,
+            start_date=range_start.isoformat(),
+            end_date=range_end.isoformat(),
         )
         serializer = self.get_serializer(stats_data)
         return Response(serializer.data, status=status.HTTP_200_OK)
