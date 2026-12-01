@@ -11,50 +11,13 @@ from accounting.models import (
 )
 
 
-def get_cash_balance_summary(
-    queryset: Optional[QuerySet[CashExpenditure]] = None,
-    branch_id: Optional[int] = None,
-    start_date: Optional[str] = None,
-    end_date: Optional[str] = None,
-    vendor_transaction_queryset: Optional[QuerySet[VendorTransaction]] = None,
+def _aggregate_balance_slice(
+    cash_qs: QuerySet[CashExpenditure],
+    online_qs: QuerySet[CashExpenditure],
+    vendor_cash_qs: QuerySet[VendorTransaction],
+    vendor_online_qs: QuerySet[VendorTransaction],
 ) -> Dict[str, Any]:
-    """
-    Balance summary selector.
-
-    Cash is branch-scoped (physical cash differs per branch). Online is company-wide
-    because all branches collect online payments into the same bank account.
-
-    Formulas:
-      total_cash_amount             = SUM(cash_expenditure.cash_amount)  [branch-scoped]
-      total_online_amount           = SUM(cash_expenditure.online_amount)  [all branches]
-      total_vendor_cash_paid        = SUM(vendor PAYMENT CASH)  [branch-scoped]
-      total_vendor_online_paid      = SUM(vendor PAYMENT ONLINE)  [all branches]
-      total_cash_available_amount   = total_cash_amount + credit_settled_cash - total_vendor_cash_paid
-      total_online_available_amount = total_online_amount + credit_settled_online - total_vendor_online_paid
-      total_credit_amount           = SUM(cash_expenditure.credit_amount)  [branch-scoped]
-      total_delivery_charge         = SUM(cash_expenditure.delivery_charge)  [branch-scoped]
-      total_vendor_paid_amount      = total_vendor_cash_paid + total_vendor_online_paid
-      available_balance             = total_cash_available_amount + total_online_available_amount - total_delivery_charge
-    """
-    if queryset is None:
-        queryset = CashExpenditure.objects.all()
-
-    # Branch-scoped queryset for physical cash / delivery / credit
-    cash_qs = queryset
-    if branch_id:
-        cash_qs = cash_qs.filter(branch_id=branch_id)
-    if start_date:
-        cash_qs = cash_qs.filter(date__gte=start_date)
-    if end_date:
-        cash_qs = cash_qs.filter(date__lte=end_date)
-
-    # Online is shared across branches (same bank) — date filter only
-    online_qs = CashExpenditure.objects.all()
-    if start_date:
-        online_qs = online_qs.filter(date__gte=start_date)
-    if end_date:
-        online_qs = online_qs.filter(date__lte=end_date)
-
+    """Aggregate one balance slice (branch-scoped or company-wide)."""
     cash_agg = cash_qs.aggregate(
         base_cash_amount=Coalesce(Sum("cash_amount"), 0.0),
         total_credit_amount=Coalesce(Sum("credit_amount"), 0.0),
@@ -64,29 +27,6 @@ def get_cash_balance_summary(
     online_agg = online_qs.aggregate(
         base_online_amount=Coalesce(Sum("online_amount"), 0.0),
     )
-
-    # --- Vendor payments ---
-    # Cash vendor payments stay branch-scoped; online vendor payments are company-wide.
-    if vendor_transaction_queryset is None:
-        vendor_base = VendorTransaction.objects.filter(
-            transaction_type=VendorTransaction.TransactionType.PAYMENT
-        )
-        if start_date:
-            vendor_base = vendor_base.filter(date__gte=start_date)
-        if end_date:
-            vendor_base = vendor_base.filter(date__lte=end_date)
-
-        vendor_cash_qs = vendor_base
-        if branch_id:
-            # Match vendor list/summary: scope by vendor.branch (includes null tx.branch).
-            vendor_cash_qs = vendor_cash_qs.filter(vendor__branch_id=branch_id)
-        vendor_online_qs = vendor_base
-    else:
-        vendor_base = vendor_transaction_queryset.filter(
-            transaction_type=VendorTransaction.TransactionType.PAYMENT
-        )
-        vendor_cash_qs = vendor_base
-        vendor_online_qs = vendor_base
 
     vendor_cash_agg = vendor_cash_qs.aggregate(
         total_vendor_cash_paid=Coalesce(
@@ -115,8 +55,6 @@ def get_cash_balance_summary(
         ),
     )
 
-    # --- Credit settlements ---
-    # Cash settlements: branch-scoped entries; online settlements: all branches
     settled_cash = round(
         float(
             CreditSettlement.objects.filter(
@@ -136,7 +74,6 @@ def get_cash_balance_summary(
         2,
     )
 
-    # --- Compute final values ---
     base_cash = round(float(cash_agg["base_cash_amount"] or 0.0), 2)
     base_online = round(float(online_agg["base_online_amount"] or 0.0), 2)
 
@@ -147,8 +84,7 @@ def get_cash_balance_summary(
         float(vendor_online_agg["total_vendor_online_paid"] or 0.0), 2
     )
 
-    # Ensure any non-cash payments not yet updated to ONLINE are safely included in online total
-    # Use the online-scoped (all-branch) payment set so shared-bank totals stay consistent.
+    # Fold leftover non-cash / non-online payment methods into online paid
     online_scope_total_paid = round(
         float(vendor_online_agg["total_vendor_paid_amount"] or 0.0), 2
     )
@@ -168,22 +104,16 @@ def get_cash_balance_summary(
         total_vendor_cash_paid + total_vendor_online_paid, 2
     )
 
-    # Full gross amounts collected from entries
-    total_cash_amount = base_cash
-    total_online_amount = base_online
-
-    # Available amounts after adding credit settlements and deducting vendor payments in their respective modes
     total_cash_available_amount = round(
         base_cash + settled_cash - total_vendor_cash_paid, 2
     )
     total_online_available_amount = round(
         base_online + settled_online - total_vendor_online_paid, 2
     )
-
-    total_credit_amount = round(float(cash_agg["total_credit_amount"] or 0.0), 2)
     total_delivery_charge = round(float(cash_agg["total_delivery_charge"] or 0.0), 2)
+    total_credit_amount = round(float(cash_agg["total_credit_amount"] or 0.0), 2)
 
-    total_available_balance = round(
+    available_balance = round(
         total_cash_available_amount
         + total_online_available_amount
         - total_delivery_charge,
@@ -191,8 +121,8 @@ def get_cash_balance_summary(
     )
 
     return {
-        "total_cash_amount": total_cash_amount,
-        "total_online_amount": total_online_amount,
+        "total_cash_amount": base_cash,
+        "total_online_amount": base_online,
         "total_cash_available_amount": total_cash_available_amount,
         "total_online_available_amount": total_online_available_amount,
         "total_credit_amount": total_credit_amount,
@@ -200,9 +130,118 @@ def get_cash_balance_summary(
         "total_vendor_paid_amount": total_vendor_paid_amount,
         "total_vendor_cash_paid": total_vendor_cash_paid,
         "total_vendor_online_paid": total_vendor_online_paid,
-        "total_available_balance": total_available_balance,
-        "available_balance": total_available_balance,
+        "available_balance": available_balance,
         "total_entries": cash_agg["total_entries"],
+    }
+
+
+def _build_scoped_querysets(
+    *,
+    branch_id: Optional[int],
+    start_date: Optional[str],
+    end_date: Optional[str],
+    queryset: Optional[QuerySet[CashExpenditure]] = None,
+    vendor_transaction_queryset: Optional[QuerySet[VendorTransaction]] = None,
+):
+    """
+    Build cash / online / vendor querysets for a scope.
+    When branch_id is set, everything is branch-wise (including online).
+    When branch_id is None, everything is company-wide.
+    """
+    cash_qs = queryset if queryset is not None else CashExpenditure.objects.all()
+    if branch_id:
+        cash_qs = cash_qs.filter(branch_id=branch_id)
+    if start_date:
+        cash_qs = cash_qs.filter(date__gte=start_date)
+    if end_date:
+        cash_qs = cash_qs.filter(date__lte=end_date)
+
+    # Online uses the same branch scope as cash for "rest" metrics.
+    online_qs = cash_qs
+
+    if vendor_transaction_queryset is None:
+        vendor_base = VendorTransaction.objects.filter(
+            transaction_type=VendorTransaction.TransactionType.PAYMENT
+        )
+        if start_date:
+            vendor_base = vendor_base.filter(date__gte=start_date)
+        if end_date:
+            vendor_base = vendor_base.filter(date__lte=end_date)
+        if branch_id:
+            vendor_base = vendor_base.filter(vendor__branch_id=branch_id)
+        vendor_cash_qs = vendor_base
+        vendor_online_qs = vendor_base
+    else:
+        vendor_base = vendor_transaction_queryset.filter(
+            transaction_type=VendorTransaction.TransactionType.PAYMENT
+        )
+        if branch_id:
+            vendor_base = vendor_base.filter(vendor__branch_id=branch_id)
+        vendor_cash_qs = vendor_base
+        vendor_online_qs = vendor_base
+
+    return cash_qs, online_qs, vendor_cash_qs, vendor_online_qs
+
+
+def get_cash_balance_summary(
+    queryset: Optional[QuerySet[CashExpenditure]] = None,
+    branch_id: Optional[int] = None,
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+    vendor_transaction_queryset: Optional[QuerySet[VendorTransaction]] = None,
+) -> Dict[str, Any]:
+    """
+    Balance summary selector.
+
+    - Branch metrics (cash, online, delivery, credit, vendor paid, available cash/online):
+      scoped to the authenticated user's branch when branch_id is provided.
+    - available_balance / total_available_balance:
+      always company-wide across ALL branches (same date filters), so the UI can
+      show total money across Sankhamul + Juneli etc. while other cards stay branch-wise.
+    """
+    # --- Branch-wise (or unscoped) slice for detailed cards ---
+    cash_qs, online_qs, vendor_cash_qs, vendor_online_qs = _build_scoped_querysets(
+        branch_id=branch_id,
+        start_date=start_date,
+        end_date=end_date,
+        queryset=queryset,
+        vendor_transaction_queryset=vendor_transaction_queryset,
+    )
+    branch_slice = _aggregate_balance_slice(
+        cash_qs, online_qs, vendor_cash_qs, vendor_online_qs
+    )
+
+    # --- Company-wide available balance (all branches) ---
+    if branch_id:
+        all_cash_qs, all_online_qs, all_vendor_cash_qs, all_vendor_online_qs = (
+            _build_scoped_querysets(
+                branch_id=None,
+                start_date=start_date,
+                end_date=end_date,
+                queryset=None,  # ignore branch-filtered queryset
+                vendor_transaction_queryset=None,
+            )
+        )
+        company_slice = _aggregate_balance_slice(
+            all_cash_qs, all_online_qs, all_vendor_cash_qs, all_vendor_online_qs
+        )
+        company_available = company_slice["available_balance"]
+    else:
+        company_available = branch_slice["available_balance"]
+
+    return {
+        "total_cash_amount": branch_slice["total_cash_amount"],
+        "total_online_amount": branch_slice["total_online_amount"],
+        "total_cash_available_amount": branch_slice["total_cash_available_amount"],
+        "total_online_available_amount": branch_slice["total_online_available_amount"],
+        "total_credit_amount": branch_slice["total_credit_amount"],
+        "total_delivery_charge": branch_slice["total_delivery_charge"],
+        "total_vendor_paid_amount": branch_slice["total_vendor_paid_amount"],
+        "total_vendor_cash_paid": branch_slice["total_vendor_cash_paid"],
+        "total_vendor_online_paid": branch_slice["total_vendor_online_paid"],
+        "total_available_balance": company_available,
+        "available_balance": company_available,
+        "total_entries": branch_slice["total_entries"],
         "start_date": str(start_date) if start_date else None,
         "end_date": str(end_date) if end_date else None,
     }

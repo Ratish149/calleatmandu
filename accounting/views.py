@@ -134,21 +134,20 @@ class CashExpenditureRetrieveUpdateDestroyAPIView(RetrieveUpdateDestroyAPIView):
 class CashBalanceSummaryAPIView(GenericAPIView):
     """
     Dedicated API view to retrieve comprehensive cash flow balance summary:
-    - total_cash_amount: Full/gross cash collected (branch-scoped; physical cash differs per branch).
-    - total_online_amount: Full/gross online collected across ALL branches (shared bank account).
-    - total_cash_available_amount: Available cash after cash credit settlements and cash vendor payments (branch-scoped).
-    - total_online_available_amount: Available online after online credit settlements and online vendor payments (all branches).
-    - total_delivery_charge: Sum of delivery charge expenses (branch-scoped).
-    - total_vendor_paid_amount: total_vendor_cash_paid + total_vendor_online_paid.
-    - total_vendor_cash_paid: Cash vendor payments (branch-scoped).
-    - total_vendor_online_paid: Online/bank vendor payments (all branches).
-    - total_available_balance: Net available balance:
-      (total_cash_available_amount + total_online_available_amount - total_delivery_charge).
-    - available_balance: Alias for total_available_balance.
+
+    Branch-wise (authenticated user's branch):
+    - total_cash_amount / total_cash_available_amount
+    - total_online_amount / total_online_available_amount
+    - total_delivery_charge / total_credit_amount
+    - total_vendor_paid_amount / total_vendor_cash_paid / total_vendor_online_paid
+
+    All branches combined:
+    - available_balance / total_available_balance
+
     Filters:
     - start_date (YYYY-MM-DD)
     - end_date (YYYY-MM-DD)
-    - branch (Branch ID) — applies to cash/delivery only; online is always company-wide.
+    - branch (Branch ID) — applies to branch-wise fields only; available_balance stays company-wide.
     """
 
     permission_classes = [IsStaffOrOperationalRole]

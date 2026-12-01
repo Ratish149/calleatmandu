@@ -166,18 +166,13 @@ class CashBalanceSummarySerializer(serializers.Serializer):
     """
     Balance summary serializer.
 
-    Cash fields are branch-scoped; online fields are company-wide (shared bank).
+    Branch-wise fields (scoped to the authenticated user's branch):
+      total_cash_amount, total_online_amount, total_cash_available_amount,
+      total_online_available_amount, total_credit_amount, total_delivery_charge,
+      total_vendor_paid_amount, total_vendor_cash_paid, total_vendor_online_paid.
 
-    total_cash_amount             = full cash amount collected in entries (branch-scoped).
-    total_online_amount           = full online amount collected across all branches.
-    total_cash_available_amount   = full cash + credit settled via cash - vendor payments paid in cash.
-    total_online_available_amount = full online + credit settled via online - vendor payments paid online.
-    total_credit_amount           = total credit amount given across entries in this period.
-    total_delivery_charge         = sum of delivery charges (branch-scoped).
-    total_vendor_paid_amount      = total_vendor_cash_paid + total_vendor_online_paid.
-    total_vendor_cash_paid        = sum of vendor payments paid in cash (branch-scoped).
-    total_vendor_online_paid      = sum of vendor payments paid online (all branches).
-    available_balance             = total_cash_available_amount + total_online_available_amount - total_delivery_charge.
+    Company-wide fields (all branches combined):
+      available_balance / total_available_balance.
     """
 
     total_cash_amount = serializers.FloatField(
