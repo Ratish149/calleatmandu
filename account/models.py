@@ -50,6 +50,18 @@ class Branch(BaseModel):
     image = models.FileField(upload_to="branch_images/", blank=True, null=True)
     opening_time = models.TimeField(null=True, blank=True)
     closing_time = models.TimeField(null=True, blank=True)
+    inventory_branch = models.ForeignKey(
+        "self",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="inventory_linked_branches",
+        help_text=(
+            "Optional. When set, this branch shares product stock with the "
+            "selected branch (e.g. Juneli Bites → Sankhamul). Orders at this "
+            "branch deduct/restore stock on the inventory branch."
+        ),
+    )
 
     class Meta:
         db_table = "account_branch"
@@ -57,6 +69,31 @@ class Branch(BaseModel):
     def __str__(self):
         return self.name
 
+    def get_inventory_branch_id(self) -> int:
+        """
+        Resolve the branch that owns product stock for this branch.
+        Follows inventory_branch links (max 5 hops) to avoid cycles.
+        """
+        current_id = self.pk
+        seen = set()
+        for _ in range(5):
+            if current_id is None or current_id in seen:
+                break
+            seen.add(current_id)
+            linked_id = (
+                type(self)
+                .objects.filter(pk=current_id)
+                .values_list("inventory_branch_id", flat=True)
+                .first()
+            )
+            if not linked_id:
+                return current_id
+            current_id = linked_id
+        return current_id or self.pk
+
     def save(self, *args, **kwargs):
+        # Prevent pointing inventory_branch at self
+        if self.inventory_branch_id and self.pk and self.inventory_branch_id == self.pk:
+            self.inventory_branch_id = None
         self.slug = slugify(self.name)
         super().save(*args, **kwargs)

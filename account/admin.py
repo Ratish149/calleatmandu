@@ -55,8 +55,11 @@ class BranchAdmin(ModelAdmin):
         "address",
         "phone",
         "id",
+        "inventory_branch",
         "opening_time",
         "closing_time",
         "created_at",
     )
-    search_fields = ("name", "address")
+    list_filter = ("inventory_branch",)
+    search_fields = ("name", "address", "phone")
+    raw_id_fields = ("inventory_branch",)

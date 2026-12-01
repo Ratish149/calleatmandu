@@ -254,7 +254,14 @@ class CustomerCreateSerializer(serializers.Serializer):
 class BranchSerializer(serializers.ModelSerializer):
     """
     Serializer representing the Branch details.
+    inventory_branch: optional shared stock owner (e.g. Juneli → Sankhamul).
+    inventory_branch_name / effective_inventory_branch_id help the admin UI.
     """
+
+    inventory_branch_name = serializers.CharField(
+        source="inventory_branch.name", read_only=True, allow_null=True
+    )
+    effective_inventory_branch_id = serializers.SerializerMethodField()
 
     class Meta:
         model = Branch
@@ -269,10 +276,33 @@ class BranchSerializer(serializers.ModelSerializer):
             "image",
             "opening_time",
             "closing_time",
+            "inventory_branch",
+            "inventory_branch_name",
+            "effective_inventory_branch_id",
             "created_at",
             "updated_at",
         )
-        read_only_fields = ("id", "slug", "created_at", "updated_at")
+        read_only_fields = (
+            "id",
+            "slug",
+            "inventory_branch_name",
+            "effective_inventory_branch_id",
+            "created_at",
+            "updated_at",
+        )
+
+    def get_effective_inventory_branch_id(self, obj):
+        return obj.get_inventory_branch_id()
+
+    def validate_inventory_branch(self, value):
+        if value is None:
+            return value
+        instance = getattr(self, "instance", None)
+        if instance and value.pk == instance.pk:
+            raise serializers.ValidationError(
+                "A branch cannot use itself as inventory_branch."
+            )
+        return value
 
 
 class CustomerSerializer(serializers.ModelSerializer):
