@@ -78,7 +78,8 @@ def get_cash_balance_summary(
 
         vendor_cash_qs = vendor_base
         if branch_id:
-            vendor_cash_qs = vendor_cash_qs.filter(branch_id=branch_id)
+            # Match vendor list/summary: scope by vendor.branch (includes null tx.branch).
+            vendor_cash_qs = vendor_cash_qs.filter(vendor__branch_id=branch_id)
         vendor_online_qs = vendor_base
     else:
         vendor_base = vendor_transaction_queryset.filter(

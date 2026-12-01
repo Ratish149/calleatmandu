@@ -72,12 +72,18 @@ class VendorTransactionService:
                 "transaction_type": "transaction_type is required (BILL or PAYMENT)."
             })
 
+        vendor_id = data.get("vendor") or data.get("vendor_id")
+        # Prefer the vendor's branch so totals stay consistent with vendor list;
+        # fall back to the creating user's branch.
         branch = None
-        if created_by and hasattr(created_by, "branch") and created_by.branch:
+        vendor = Vendor.objects.filter(id=vendor_id).select_related("branch").first()
+        if vendor and vendor.branch_id:
+            branch = vendor.branch
+        elif created_by and hasattr(created_by, "branch") and created_by.branch:
             branch = created_by.branch
 
         transaction = VendorTransaction.objects.create(
-            vendor_id=data.get("vendor") or data.get("vendor_id"),
+            vendor_id=vendor_id,
             transaction_type=transaction_type,
             amount=amount,
             date=data.get("date"),
@@ -86,6 +92,7 @@ class VendorTransactionService:
             ),
             notes=data.get("notes"),
             receipt_image=data.get("receipt_image"),
+            receipt_type=data.get("receipt_type"),
             branch=branch,
             created_by=created_by,
         )

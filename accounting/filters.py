@@ -134,12 +134,12 @@ class VendorTransactionFilter(django_filters.FilterSet):
         help_text="Filter transactions up to this date (YYYY-MM-DD).",
     )
     branch = django_filters.NumberFilter(
-        field_name="branch_id",
-        help_text="Filter transactions by branch ID.",
+        field_name="vendor__branch_id",
+        help_text="Filter transactions by the vendor's branch ID.",
     )
     search = django_filters.CharFilter(
         method="filter_search",
-        help_text="Search by transaction title or notes.",
+        help_text="Search by transaction notes.",
     )
 
     class Meta:
@@ -159,7 +159,11 @@ class VendorTransactionFilter(django_filters.FilterSet):
         if not value:
             return queryset
         val = str(value).strip()
-        return queryset.filter(Q(title__icontains=val) | Q(notes__icontains=val))
+        return queryset.filter(
+            Q(notes__icontains=val)
+            | Q(vendor__name__icontains=val)
+            | Q(vendor__phone_number__icontains=val)
+        )
 
 
 class VendorSummaryFilter(django_filters.FilterSet):
@@ -177,8 +181,8 @@ class VendorSummaryFilter(django_filters.FilterSet):
         help_text="Filter summary for a specific vendor ID.",
     )
     branch = django_filters.NumberFilter(
-        field_name="branch_id",
-        help_text="Filter summary by branch ID.",
+        field_name="vendor__branch_id",
+        help_text="Filter summary by the vendor's branch ID.",
     )
     receipt_type = django_filters.ChoiceFilter(
         choices=VendorTransaction.ReceiptType.choices,

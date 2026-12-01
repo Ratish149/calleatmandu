@@ -78,10 +78,11 @@ def get_vendor_summary_report(
 ) -> Dict[str, Any]:
     """
     Generates a financial summary report:
-    - If vendor_id is NOT provided: calculates totals based on all vendors.
+    - If vendor_id is NOT provided: calculates totals based on vendors in scope.
     - If vendor_id IS provided: calculates totals for that specific vendor only.
-    - Respects branch restrictions for operational staff / branch managers.
-    - Executes via an optimized database aggregation query.
+    - Branch scoping uses the *vendor's* branch (same as Vendor list totals),
+      not VendorTransaction.branch — so null/mismatched tx branches do not
+      undercount billed/paid vs GET /api/accounting/vendors/.
     """
     queryset = VendorTransaction.objects.select_related("vendor", "branch").all()
 
@@ -89,14 +90,20 @@ def get_vendor_summary_report(
     resolved_branch_id = getattr(user, "branch_id", None) if user else None
     if resolved_branch_id is None:
         resolved_branch_id = branch_id
+
+    # Scope by vendor.branch so totals match VendorSerializer
+    # (total_amount_to_be_paid / total_amount_paid sum all txs for the vendor).
     if resolved_branch_id:
-        queryset = queryset.filter(branch_id=resolved_branch_id)
+        queryset = queryset.filter(vendor__branch_id=resolved_branch_id)
 
     # Filter by specific vendor if provided
     vendor_obj = None
     if vendor_id:
+        vendor_qs = Vendor.objects.filter(id=vendor_id)
+        if resolved_branch_id:
+            vendor_qs = vendor_qs.filter(branch_id=resolved_branch_id)
+        vendor_obj = vendor_qs.first()
         queryset = queryset.filter(vendor_id=vendor_id)
-        vendor_obj = Vendor.objects.filter(id=vendor_id).first()
 
     # Filter by date range
     if start_date:

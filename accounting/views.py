@@ -245,8 +245,9 @@ class VendorTransactionListCreateAPIView(ListCreateAPIView):
             "vendor", "branch", "created_by"
         ).all()
         branch_id = getattr(user, "branch_id", None)
+        # Scope by vendor.branch so totals match vendor list (includes null tx.branch).
         if branch_id:
-            queryset = queryset.filter(branch_id=branch_id)
+            queryset = queryset.filter(vendor__branch_id=branch_id)
         return queryset
 
     def list(self, request, *args, **kwargs):
@@ -284,7 +285,7 @@ class VendorTransactionRetrieveUpdateDestroyAPIView(RetrieveUpdateDestroyAPIView
         ).all()
         branch_id = getattr(user, "branch_id", None)
         if branch_id:
-            queryset = queryset.filter(branch_id=branch_id)
+            queryset = queryset.filter(vendor__branch_id=branch_id)
         return queryset
 
 
@@ -318,7 +319,7 @@ class VendorTransactionSummaryAPIView(GenericAPIView):
         queryset = VendorTransaction.objects.all()
         branch_id = getattr(user, "branch_id", None)
         if branch_id:
-            queryset = queryset.filter(branch_id=branch_id)
+            queryset = queryset.filter(vendor__branch_id=branch_id)
         return queryset
 
     def get(self, request, *args, **kwargs):
