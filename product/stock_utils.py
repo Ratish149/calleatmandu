@@ -45,35 +45,15 @@ def resolve_inventory_branch_id(branch_id: Optional[int]) -> Optional[int]:
 
 def resolve_stock_branch_id(request) -> Optional[int]:
     """
-    Resolve which branch's stock to use:
-    1. ?branch=<id> query param if valid
-    2. else authenticated user's branch_id
-    3. else None
-
-    Result is then mapped through inventory_branch sharing.
+    Resolve which branch's stock to use via shared branch scope, then map
+    through inventory_branch sharing.
     """
     if request is None:
         return None
 
-    raw = None
-    query_params = getattr(request, "query_params", None)
-    if query_params is not None:
-        raw = query_params.get("branch")
-    elif hasattr(request, "GET"):
-        raw = request.GET.get("branch")
+    from common.branch_scope import resolve_request_branch_id
 
-    branch_id = None
-    if raw not in (None, ""):
-        try:
-            branch_id = int(raw)
-        except (TypeError, ValueError):
-            pass
-
-    if branch_id is None:
-        user = getattr(request, "user", None)
-        if user is not None and getattr(user, "is_authenticated", False):
-            branch_id = getattr(user, "branch_id", None)
-
+    branch_id = resolve_request_branch_id(request)
     return resolve_inventory_branch_id(branch_id)
 
 

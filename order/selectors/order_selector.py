@@ -1,6 +1,7 @@
 from django.db.models import Q
 
 from account.models import User
+from common.branch_scope import can_override_branch, is_admin_like
 from order.models import Order
 
 
@@ -96,28 +97,24 @@ def get_order_by_number_with_relations(order_number: str):
     )
 
 
-def get_orders_for_user_queryset(user, status_filter=None):
+_BRANCH_UNSET = object()
+
+
+def get_orders_for_user_queryset(
+    user, status_filter=None, branch_id=_BRANCH_UNSET
+):
     """
     Optimized selector to retrieve orders tailored to the authenticated user's role and branch scope.
 
+    Pass ``branch_id`` from ``resolve_request_branch_id(request)`` so superadmins
+    can scope to one branch or see all (``None``). When omitted, falls back to
+    ``user.branch_id``.
+
     Role-based scoping rules:
-    - If user is a rider:
-      - If requesting status READY_FOR_PICKUP: returns all READY_FOR_PICKUP orders of the rider's branch
-        (so the rider can see available orders and self-assign).
-        If the rider has no assigned branch, returns all READY_FOR_PICKUP orders.
-      - Without any status filter, or with filters like OUT_FOR_DELIVERY, DELIVERED, etc.:
-        returns only their own assigned orders (assigned_to_rider=user).
-    - If user is kitchen:
-      - Returns all confirmed orders that are not draft/save-only (only_save=False, status=CONFIRMED).
-    - If user has an assigned branch (user.branch_id):
-      - If user is admin (or superuser): returns orders belonging to user.branch PLUS any orders linked to that admin (created_by or user).
-      - If user is customer: returns only orders placed by this user.
-      - If user is operational branch staff (reception, etc.): returns orders belonging to user.branch.
-    - If user does not have an assigned branch:
-      - If user is superuser: returns all orders.
-      - If user is admin: returns orders linked to that admin (created_by or user).
-      - If user is customer / other: returns only orders placed by this user.
-    - If unauthenticated: returns empty queryset.
+    - Rider / kitchen: unchanged role-specific rules (use user.branch_id for rider pickup).
+    - Admin-like with a branch: that branch (+ admin-linked orders).
+    - Superadmin / Django superuser with no branch: all orders.
+    - Branch admin with no branch: orders linked to that admin only.
     """
     base_queryset = (
         Order.objects
@@ -141,9 +138,15 @@ def get_orders_for_user_queryset(user, status_filter=None):
     if not (user and user.is_authenticated):
         return base_queryset.none()
 
-    is_admin = user.is_superuser or getattr(user, "role", None) == "admin"
+    admin_like = is_admin_like(user)
+    company_wide = can_override_branch(user)
     user_role = getattr(user, "role", None)
-    branch_id = getattr(user, "branch_id", None)
+    user_branch_id = getattr(user, "branch_id", None)
+
+    if branch_id is _BRANCH_UNSET:
+        effective_branch_id = user_branch_id
+    else:
+        effective_branch_id = branch_id
 
     # ── Rider-specific scoping ────────────────────────────────────────────────
     if user_role == "rider":
@@ -153,9 +156,9 @@ def get_orders_for_user_queryset(user, status_filter=None):
             is_ready_for_pickup = cleaned_status == Order.OrderStatus.READY_FOR_PICKUP
 
         if is_ready_for_pickup:
-            if branch_id:
+            if user_branch_id:
                 return base_queryset.filter(
-                    branch_id=branch_id,
+                    branch_id=user_branch_id,
                     status=Order.OrderStatus.READY_FOR_PICKUP,
                 )
             return base_queryset.filter(status=Order.OrderStatus.READY_FOR_PICKUP)
@@ -168,21 +171,28 @@ def get_orders_for_user_queryset(user, status_filter=None):
             only_save=False,
         )
 
-    # ── Scoping for other roles with an assigned branch ───────────────────────
-    if branch_id:
-        if is_admin:
+    # ── Scoping for other roles with an effective branch ──────────────────────
+    if effective_branch_id:
+        if admin_like:
+            # Superadmin viewing a selected branch: strict branch filter only.
+            # (Do not OR created_by/user — that leaked other-branch orders.)
+            if company_wide:
+                return base_queryset.filter(branch_id=effective_branch_id)
+            # Branch admin: own branch + orders linked to them
             return base_queryset.filter(
-                Q(branch_id=branch_id) | Q(created_by=user) | Q(user=user)
+                Q(branch_id=effective_branch_id)
+                | Q(created_by=user)
+                | Q(user=user)
             )
         if user_role == "customer":
             return base_queryset.filter(user=user)
-        return base_queryset.filter(branch_id=branch_id)
+        return base_queryset.filter(branch_id=effective_branch_id)
 
-    # ── Scoping for users without an assigned branch ──────────────────────────
-    if user.is_superuser:
+    # ── No effective branch ───────────────────────────────────────────────────
+    if company_wide:
         return base_queryset
 
-    if is_admin:
+    if admin_like:
         return base_queryset.filter(Q(created_by=user) | Q(user=user))
 
     return base_queryset.filter(user=user)

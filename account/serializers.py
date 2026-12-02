@@ -5,6 +5,7 @@ from django.utils import timezone
 from rest_framework import serializers
 
 from account.models import Branch
+from common.branch_scope import can_override_branch
 from account.services.auth_service import register_user
 
 User = get_user_model()
@@ -81,6 +82,16 @@ class UserUpdateSerializer(serializers.ModelSerializer):
                 )
         return value
 
+    def validate_role(self, value):
+        if value == "superadmin":
+            request = self.context.get("request")
+            user = getattr(request, "user", None) if request else None
+            if not can_override_branch(user):
+                raise serializers.ValidationError(
+                    "Only a superadmin can assign the superadmin role."
+                )
+        return value
+
 
 class SignupSerializer(serializers.Serializer):
     """
@@ -105,6 +116,16 @@ class SignupSerializer(serializers.Serializer):
             if User.objects.filter(email__iexact=value).exists():
                 raise serializers.ValidationError(
                     "A user with this email address already exists."
+                )
+        return value
+
+    def validate_role(self, value):
+        if value == "superadmin":
+            request = self.context.get("request")
+            user = getattr(request, "user", None) if request else None
+            if not can_override_branch(user):
+                raise serializers.ValidationError(
+                    "Only a superadmin can assign the superadmin role."
                 )
         return value
 
@@ -239,12 +260,21 @@ class CustomerCreateSerializer(serializers.Serializer):
             username = f"{base_username}_{counter}"
             counter += 1
 
+        request = self.context.get("request")
+        from common.branch_scope import resolve_request_branch
+
+        branch = resolve_request_branch(request)
+        if branch is None and request is not None:
+            user_obj = getattr(request, "user", None)
+            branch = getattr(user_obj, "branch", None) if user_obj else None
+
         user = User(
             username=username,
             first_name=first_name,
             last_name=last_name,
             phone_number=phone_number,
             role="customer",
+            branch=branch,
         )
         user.set_unusable_password()
         user.save()

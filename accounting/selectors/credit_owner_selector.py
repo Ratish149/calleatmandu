@@ -25,9 +25,13 @@ def get_credit_owner_summary_report(
         "credit_owner", "cash_entry", "branch"
     ).all()
 
-    resolved_branch_id = getattr(user, "branch_id", None) if user else None
-    if resolved_branch_id is None:
-        resolved_branch_id = branch_id
+    # Prefer explicit branch_id from the view (includes superadmin override).
+    resolved_branch_id = branch_id
+    if resolved_branch_id is None and user is not None:
+        from common.branch_scope import can_override_branch
+
+        if not can_override_branch(user):
+            resolved_branch_id = getattr(user, "branch_id", None)
     if resolved_branch_id:
         entries_qs = entries_qs.filter(branch_id=resolved_branch_id)
 

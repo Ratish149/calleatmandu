@@ -1,6 +1,9 @@
 from rest_framework.permissions import BasePermission
 
+from common.branch_scope import ADMIN_LIKE_ROLES, is_admin_like
+
 ALLOWED_STAFF_ROLES = {
+    "superadmin",
     "admin",
     "reception",
     "rider",
@@ -33,17 +36,22 @@ class IsStaffOrOperationalRole(BasePermission):
 class IsAdminRole(BasePermission):
     """
     Custom permission class that grants access only to authenticated users
-    whose role is 'admin' or who are Django superusers.
+    whose role is 'admin' / 'superadmin' or who are Django superusers.
     Restricts access for all other roles (reception, rider, kitchen, staff, customer).
     """
 
     def has_permission(self, request, view):
-        user = request.user
-        if not (user and user.is_authenticated):
-            return False
-
-        return bool(user.is_superuser or getattr(user, "role", None) == "admin")
+        return is_admin_like(request.user)
 
 
 # Alias for order specific naming context
 IsOrderStaff = IsStaffOrOperationalRole
+
+# Re-export for convenience
+__all__ = [
+    "ALLOWED_STAFF_ROLES",
+    "ADMIN_LIKE_ROLES",
+    "IsStaffOrOperationalRole",
+    "IsAdminRole",
+    "IsOrderStaff",
+]

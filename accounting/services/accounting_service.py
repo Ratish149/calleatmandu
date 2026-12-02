@@ -55,9 +55,9 @@ class CashExpenditureService:
                 "delivery_charge": "Delivery charge cannot be negative."
             })
 
-        # Always resolve branch from the logged-in user
-        branch = None
-        if created_by and hasattr(created_by, "branch") and created_by.branch:
+        # Prefer explicit branch in payload (superadmin selected branch), else user.branch
+        branch = data.get("branch")
+        if not branch and created_by and hasattr(created_by, "branch") and created_by.branch:
             branch = created_by.branch
 
         entry_date = data.get("date") or timezone.now().date()
@@ -331,8 +331,8 @@ class CreditEntryService:
                 )
             })
 
-        branch = None
-        if created_by and hasattr(created_by, "branch") and created_by.branch:
+        branch = data.get("branch")
+        if not branch and created_by and hasattr(created_by, "branch") and created_by.branch:
             branch = created_by.branch
 
         settlement = CreditSettlement.objects.create(

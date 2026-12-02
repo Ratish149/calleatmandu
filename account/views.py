@@ -29,6 +29,7 @@ from account.serializers import (
 )
 from account.services.auth_service import generate_tokens_for_user
 from account.services.social_auth_service import google_social_login_service
+from common.branch_scope import resolve_request_branch_id
 from common.permissions import IsStaffOrOperationalRole
 from common.utils import CustomPagination
 
@@ -49,7 +50,11 @@ class UserListAPIView(ListAPIView):
     pagination_class = CustomPagination
 
     def get_queryset(self):
-        return super().get_queryset().exclude(role="customer")
+        qs = super().get_queryset().exclude(role="customer")
+        branch_id = resolve_request_branch_id(self.request)
+        if branch_id:
+            qs = qs.filter(branch_id=branch_id)
+        return qs
 
 
 class UserRetrieveUpdateDestroyAPIView(RetrieveUpdateDestroyAPIView):
@@ -202,7 +207,8 @@ class CustomerListCreateAPIView(ListCreateAPIView):
         except (ValueError, TypeError):
             days = 20
 
-        return get_customer_activity_queryset(days=days)
+        branch_id = resolve_request_branch_id(self.request)
+        return get_customer_activity_queryset(days=days, branch_id=branch_id)
 
     def get_serializer_class(self):
         if self.request.method == "POST":
@@ -239,7 +245,8 @@ class CustomerActivityListAPIView(ListAPIView):
         except (ValueError, TypeError):
             days = 20
 
-        return get_customer_activity_queryset(days=days)
+        branch_id = resolve_request_branch_id(self.request)
+        return get_customer_activity_queryset(days=days, branch_id=branch_id)
 
 
 class BranchListCreateView(ListCreateAPIView):

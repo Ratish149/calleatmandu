@@ -5,6 +5,7 @@ from rest_framework.generics import (
     RetrieveUpdateDestroyAPIView,
 )
 
+from common.branch_scope import can_override_branch, resolve_request_branch, resolve_request_branch_id
 from common.permissions import IsAdminRole, IsStaffOrOperationalRole
 from common.utils import CustomPagination
 from sms_management.filters import SMSLogFilter, SMSSettingsFilter
@@ -12,13 +13,15 @@ from sms_management.models import SMSLog, SMSSettings
 from sms_management.serializers import SMSLogSerializer, SMSSettingsSerializer
 
 
-def _sms_settings_for_user(user):
-    """SMS settings scoped to the authenticated user's branch only."""
+def _sms_settings_for_request(request):
+    """SMS settings scoped to the effective request branch."""
     qs = SMSSettings.objects.select_related("branch").all()
-    branch_id = getattr(user, "branch_id", None)
-    if not branch_id:
-        return qs.none()
-    return qs.filter(branch_id=branch_id)
+    branch_id = resolve_request_branch_id(request)
+    if branch_id:
+        return qs.filter(branch_id=branch_id)
+    if can_override_branch(getattr(request, "user", None)):
+        return qs
+    return qs.none()
 
 
 class SMSSettingsListCreateAPIView(ListCreateAPIView):
@@ -37,7 +40,7 @@ class SMSSettingsListCreateAPIView(ListCreateAPIView):
     ordering = ["branch__name"]
 
     def get_queryset(self):
-        return _sms_settings_for_user(self.request.user)
+        return _sms_settings_for_request(self.request)
 
 
 class SMSSettingsRetrieveUpdateDestroyAPIView(RetrieveUpdateDestroyAPIView):
@@ -48,16 +51,18 @@ class SMSSettingsRetrieveUpdateDestroyAPIView(RetrieveUpdateDestroyAPIView):
     lookup_field = "pk"
 
     def get_queryset(self):
-        return _sms_settings_for_user(self.request.user)
+        return _sms_settings_for_request(self.request)
 
 
-def _sms_logs_for_user(user):
-    """SMS logs scoped to the authenticated user's branch only."""
+def _sms_logs_for_request(request):
+    """SMS logs scoped to the effective request branch."""
     qs = SMSLog.objects.select_related("order", "branch", "created_by").all()
-    branch_id = getattr(user, "branch_id", None)
-    if not branch_id:
-        return qs.none()
-    return qs.filter(branch_id=branch_id)
+    branch_id = resolve_request_branch_id(request)
+    if branch_id:
+        return qs.filter(branch_id=branch_id)
+    if can_override_branch(getattr(request, "user", None)):
+        return qs
+    return qs.none()
 
 
 class SMSLogListCreateAPIView(ListCreateAPIView):
@@ -83,11 +88,13 @@ class SMSLogListCreateAPIView(ListCreateAPIView):
     ordering = ["-created_at"]
 
     def get_queryset(self):
-        return _sms_logs_for_user(self.request.user)
+        return _sms_logs_for_request(self.request)
 
     def perform_create(self, serializer):
         user = self.request.user if self.request.user.is_authenticated else None
-        branch = getattr(user, "branch", None) if user else None
+        branch = resolve_request_branch(self.request) or (
+            getattr(user, "branch", None) if user else None
+        )
         serializer.save(created_by=user, branch=branch)
 
 
@@ -99,4 +106,4 @@ class SMSLogRetrieveUpdateDestroyAPIView(RetrieveUpdateDestroyAPIView):
     lookup_field = "pk"
 
     def get_queryset(self):
-        return _sms_logs_for_user(self.request.user)
+        return _sms_logs_for_request(self.request)

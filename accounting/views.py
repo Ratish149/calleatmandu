@@ -44,6 +44,7 @@ from accounting.serializers import (
 )
 from accounting.services.accounting_service import CreditEntryService
 from accounting.services.credit_owner_service import CreditOwnerService
+from common.branch_scope import resolve_request_branch_id
 from common.permissions import IsStaffOrOperationalRole
 from common.utils import CustomPagination
 
@@ -77,7 +78,7 @@ class CashExpenditureListCreateAPIView(ListCreateAPIView):
             "branch", "created_by", "credit_entry", "credit_entry__credit_owner"
         ).all()
         user = self.request.user
-        branch_id = getattr(user, "branch_id", None)
+        branch_id = resolve_request_branch_id(self.request)
         if branch_id:
             queryset = queryset.filter(branch_id=branch_id)
         return queryset
@@ -85,7 +86,7 @@ class CashExpenditureListCreateAPIView(ListCreateAPIView):
     def list(self, request, *args, **kwargs):
         filtered_qs = self.filter_queryset(self.get_queryset())
 
-        branch_id = getattr(request.user, "branch_id", None)
+        branch_id = resolve_request_branch_id(request)
 
         # Calculate balance summary for the filtered dataset
         summary_data = get_cash_balance_summary(
@@ -125,7 +126,7 @@ class CashExpenditureRetrieveUpdateDestroyAPIView(RetrieveUpdateDestroyAPIView):
             "branch", "created_by", "credit_entry", "credit_entry__credit_owner"
         ).all()
         user = self.request.user
-        branch_id = getattr(user, "branch_id", None)
+        branch_id = resolve_request_branch_id(self.request)
         if branch_id:
             queryset = queryset.filter(branch_id=branch_id)
         return queryset
@@ -158,14 +159,14 @@ class CashBalanceSummaryAPIView(GenericAPIView):
     def get_queryset(self):
         queryset = CashExpenditure.objects.all()
         user = self.request.user
-        branch_id = getattr(user, "branch_id", None)
+        branch_id = resolve_request_branch_id(self.request)
         if branch_id:
             queryset = queryset.filter(branch_id=branch_id)
         return queryset
 
     def get(self, request, *args, **kwargs):
         filtered_qs = self.filter_queryset(self.get_queryset())
-        branch_id = getattr(request.user, "branch_id", None)
+        branch_id = resolve_request_branch_id(request)
 
         summary = get_cash_balance_summary(
             queryset=filtered_qs,
@@ -197,7 +198,7 @@ class VendorListCreateAPIView(ListCreateAPIView):
     def get_queryset(self):
         user = self.request.user
         queryset = Vendor.objects.select_related("branch").all()
-        branch_id = getattr(user, "branch_id", None)
+        branch_id = resolve_request_branch_id(self.request)
         if branch_id:
             queryset = queryset.filter(branch_id=branch_id)
         return queryset
@@ -214,7 +215,7 @@ class VendorRetrieveUpdateDestroyAPIView(RetrieveUpdateDestroyAPIView):
     def get_queryset(self):
         user = self.request.user
         queryset = Vendor.objects.select_related("branch").all()
-        branch_id = getattr(user, "branch_id", None)
+        branch_id = resolve_request_branch_id(self.request)
         if branch_id:
             queryset = queryset.filter(branch_id=branch_id)
         return queryset
@@ -243,7 +244,7 @@ class VendorTransactionListCreateAPIView(ListCreateAPIView):
         queryset = VendorTransaction.objects.select_related(
             "vendor", "branch", "created_by"
         ).all()
-        branch_id = getattr(user, "branch_id", None)
+        branch_id = resolve_request_branch_id(self.request)
         # Scope by vendor.branch so totals match vendor list (includes null tx.branch).
         if branch_id:
             queryset = queryset.filter(vendor__branch_id=branch_id)
@@ -282,7 +283,7 @@ class VendorTransactionRetrieveUpdateDestroyAPIView(RetrieveUpdateDestroyAPIView
         queryset = VendorTransaction.objects.select_related(
             "vendor", "branch", "created_by"
         ).all()
-        branch_id = getattr(user, "branch_id", None)
+        branch_id = resolve_request_branch_id(self.request)
         if branch_id:
             queryset = queryset.filter(vendor__branch_id=branch_id)
         return queryset
@@ -316,7 +317,7 @@ class VendorTransactionSummaryAPIView(GenericAPIView):
     def get_queryset(self):
         user = self.request.user
         queryset = VendorTransaction.objects.all()
-        branch_id = getattr(user, "branch_id", None)
+        branch_id = resolve_request_branch_id(self.request)
         if branch_id:
             queryset = queryset.filter(vendor__branch_id=branch_id)
         return queryset
@@ -360,7 +361,7 @@ class VendorSummaryAPIView(GenericAPIView):
             int(vendor_param) if vendor_param and str(vendor_param).isdigit() else None
         )
 
-        branch_id = getattr(request.user, "branch_id", None)
+        branch_id = resolve_request_branch_id(request)
         start_date = params.get("start_date")
         end_date = params.get("end_date")
         search = params.get("search")
@@ -398,7 +399,7 @@ class CreditOwnerListCreateAPIView(ListCreateAPIView):
     def get_queryset(self):
         user = self.request.user
         queryset = CreditOwner.objects.select_related("branch").all()
-        branch_id = getattr(user, "branch_id", None)
+        branch_id = resolve_request_branch_id(self.request)
         if branch_id:
             queryset = queryset.filter(branch_id=branch_id)
         return queryset
@@ -416,7 +417,7 @@ class CreditOwnerRetrieveUpdateDestroyAPIView(RetrieveUpdateDestroyAPIView):
     def get_queryset(self):
         user = self.request.user
         queryset = CreditOwner.objects.select_related("branch").all()
-        branch_id = getattr(user, "branch_id", None)
+        branch_id = resolve_request_branch_id(self.request)
         if branch_id:
             queryset = queryset.filter(branch_id=branch_id)
         return queryset
@@ -440,7 +441,7 @@ class CreditOwnerSummaryAPIView(GenericAPIView):
         owner_id = request.query_params.get("owner_id")
         start_date = request.query_params.get("start_date")
         end_date = request.query_params.get("end_date")
-        branch_id = getattr(request.user, "branch_id", None)
+        branch_id = resolve_request_branch_id(request)
 
         summary = get_credit_owner_summary_report(
             owner_id=int(owner_id) if owner_id and str(owner_id).isdigit() else None,
@@ -488,7 +489,7 @@ class CreditEntryListAPIView(ListCreateAPIView):
         queryset = CreditEntry.objects.select_related(
             "cash_entry", "branch", "created_by", "settlement", "credit_owner"
         ).all()
-        branch_id = getattr(user, "branch_id", None)
+        branch_id = resolve_request_branch_id(self.request)
         if branch_id:
             queryset = queryset.filter(branch_id=branch_id)
         return queryset
@@ -508,7 +509,7 @@ class CreditEntryRetrieveUpdateDestroyAPIView(RetrieveUpdateDestroyAPIView):
         queryset = CreditEntry.objects.select_related(
             "cash_entry", "branch", "created_by", "settlement", "credit_owner"
         ).all()
-        branch_id = getattr(user, "branch_id", None)
+        branch_id = resolve_request_branch_id(self.request)
         if branch_id:
             queryset = queryset.filter(branch_id=branch_id)
         return queryset
@@ -538,7 +539,7 @@ class CreditSettleAPIView(GenericAPIView):
     def get_object(self):
         user = self.request.user
         queryset = CreditEntry.objects.select_related("settlement").all()
-        branch_id = getattr(user, "branch_id", None)
+        branch_id = resolve_request_branch_id(self.request)
         if branch_id:
             queryset = queryset.filter(branch_id=branch_id)
         return queryset.get(pk=self.kwargs["pk"])
@@ -586,7 +587,7 @@ class CreditStatsAPIView(GenericAPIView):
 
     def get(self, request, *args, **kwargs):
         params = request.query_params
-        branch_id = getattr(request.user, "branch_id", None)
+        branch_id = resolve_request_branch_id(request)
 
         stats = get_credit_stats(
             branch_id=branch_id,

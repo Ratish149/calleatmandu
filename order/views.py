@@ -15,6 +15,12 @@ from rest_framework.permissions import SAFE_METHODS, AllowAny, IsAuthenticated
 from rest_framework.response import Response
 
 from account.models import User
+from common.branch_scope import (
+    can_override_branch,
+    is_admin_like,
+    resolve_request_branch,
+    resolve_request_branch_id,
+)
 from common.permissions import (
     ALLOWED_STAFF_ROLES,
     IsAdminRole,
@@ -70,7 +76,10 @@ class OrderListCreateAPIView(ListCreateAPIView):
             if hasattr(self, "request") and self.request
             else None
         )
-        return get_orders_for_user_queryset(user, status_filter=status_filter)
+        branch_id = resolve_request_branch_id(self.request)
+        return get_orders_for_user_queryset(
+            user, status_filter=status_filter, branch_id=branch_id
+        )
 
     def create(self, request, *args, **kwargs):
         serializer = OrderCreateSerializer(data=request.data)
@@ -121,8 +130,9 @@ class POSOrderListCreateAPIView(ListCreateAPIView):
         )
         user = self.request.user
 
-        if user and user.is_authenticated and getattr(user, "branch_id", None):
-            queryset = queryset.filter(branch_id=user.branch_id)
+        branch_id = resolve_request_branch_id(self.request)
+        if user and user.is_authenticated and branch_id:
+            queryset = queryset.filter(branch_id=branch_id)
 
         return queryset
 
@@ -138,11 +148,23 @@ class POSOrderListCreateAPIView(ListCreateAPIView):
         validated_data = serializer.validated_data
         items_data = validated_data.pop("items")
         customer_user = validated_data.pop("user", None)
-        validated_data.pop(
-            "branch", None
-        )  # ignored; branch is taken from the authenticated user
+        payload_branch = validated_data.pop("branch", None)
         created_by = request.user
-        branch = getattr(request.user, "branch", None)
+
+        if can_override_branch(created_by):
+            # Prefer explicit payload branch, then header/query scope, then user.branch
+            branch = (
+                payload_branch
+                or resolve_request_branch(request)
+                or getattr(created_by, "branch", None)
+            )
+            if not branch:
+                return Response(
+                    {"branch": "Select a branch to create this order."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+        else:
+            branch = getattr(created_by, "branch", None)
 
         try:
             order = OrderService.create_pos_order(
@@ -425,7 +447,10 @@ class RecentOrdersAPIView(GenericAPIView):
             if hasattr(self, "request") and self.request
             else None
         )
-        return get_orders_for_user_queryset(user, status_filter=status_filter)
+        branch_id = resolve_request_branch_id(self.request)
+        return get_orders_for_user_queryset(
+            user, status_filter=status_filter, branch_id=branch_id
+        )
 
     def get(self, request, *args, **kwargs):
         queryset = self.get_queryset()
@@ -595,7 +620,7 @@ class ActivityLogListCreateAPIView(ListCreateAPIView):
     ]
 
     def get_queryset(self):
-        branch_id = getattr(self.request.user, "branch_id", None)
+        branch_id = resolve_request_branch_id(self.request)
         return get_activity_logs_queryset(branch_id=branch_id)
 
 
@@ -608,7 +633,7 @@ class ActivityLogRetrieveUpdateDestroyAPIView(RetrieveUpdateDestroyAPIView):
     serializer_class = ActivityLogSerializer
 
     def get_queryset(self):
-        branch_id = getattr(self.request.user, "branch_id", None)
+        branch_id = resolve_request_branch_id(self.request)
         return get_activity_logs_queryset(branch_id=branch_id)
 
 
@@ -625,7 +650,7 @@ class OrderActivityLogListAPIView(ListAPIView):
         order_number = self.kwargs.get("order_number")
         if not order_number:
             raise NotFound("Order number is required.")
-        branch_id = getattr(self.request.user, "branch_id", None)
+        branch_id = resolve_request_branch_id(self.request)
         return get_order_activity_logs_queryset(order_number, branch_id=branch_id)
 
 
@@ -670,7 +695,7 @@ class OrderPhoneExportAPIView(GenericAPIView):
         if not (user and user.is_authenticated):
             return Order.objects.none()
 
-        if user.is_superuser or getattr(user, "role", None) == "admin":
+        if is_admin_like(user):
             return (
                 Order.objects
                 .filter(only_save=False)

@@ -3,6 +3,7 @@ from rest_framework import status
 from rest_framework.generics import GenericAPIView, RetrieveUpdateAPIView
 from rest_framework.response import Response
 
+from common.branch_scope import resolve_request_branch, resolve_request_branch_id
 from common.permissions import IsStaffOrOperationalRole
 from order.models import Order
 from stats.filters import (
@@ -54,7 +55,7 @@ class DashboardStatsAPIView(GenericAPIView):
     serializer_class = DashboardStatsSerializer
 
     def get(self, request, *args, **kwargs):
-        branch_id = getattr(request.user, "branch_id", None)
+        branch_id = resolve_request_branch_id(request)
         target_date = request.query_params.get("date")
         start_date = request.query_params.get("start_date")
         end_date = request.query_params.get("end_date")
@@ -86,7 +87,7 @@ class SalesStatsAPIView(GenericAPIView):
 
     def get_queryset(self):
         queryset = Order.objects.filter(only_save=False)
-        branch_id = getattr(self.request.user, "branch_id", None)
+        branch_id = resolve_request_branch_id(self.request)
         if branch_id:
             queryset = queryset.filter(branch_id=branch_id)
         return queryset
@@ -113,7 +114,7 @@ class BestSellerProductsAPIView(GenericAPIView):
     serializer_class = BestSellerStatsSerializer
 
     def get(self, request, *args, **kwargs):
-        branch_id = getattr(request.user, "branch_id", None)
+        branch_id = resolve_request_branch_id(request)
 
         try:
             limit = int(request.query_params.get("limit", 5))
@@ -158,7 +159,7 @@ class PeakOrderHoursAPIView(GenericAPIView):
 
     def get_queryset(self):
         queryset = Order.objects.filter(only_save=False)
-        branch_id = getattr(self.request.user, "branch_id", None)
+        branch_id = resolve_request_branch_id(self.request)
         if branch_id:
             queryset = queryset.filter(branch_id=branch_id)
         return queryset
@@ -184,7 +185,7 @@ class OrderAnalyticsAPIView(GenericAPIView):
 
     def get_queryset(self):
         queryset = Order.objects.filter(only_save=False)
-        branch_id = getattr(self.request.user, "branch_id", None)
+        branch_id = resolve_request_branch_id(self.request)
         if branch_id:
             queryset = queryset.filter(branch_id=branch_id)
         return queryset
@@ -218,7 +219,7 @@ class RevenueBreakdownAPIView(GenericAPIView):
         queryset = Order.objects.exclude(status=Order.OrderStatus.CANCELLED).filter(
             only_save=False
         )
-        branch_id = getattr(self.request.user, "branch_id", None)
+        branch_id = resolve_request_branch_id(self.request)
         if branch_id:
             queryset = queryset.filter(branch_id=branch_id)
         return queryset
@@ -251,11 +252,27 @@ class BillPrintConfigAPIView(RetrieveUpdateAPIView):
     serializer_class = BillPrintConfigSerializer
 
     def get_object(self):
-        branch = self.request.user.branch
+        branch = resolve_request_branch(self.request) or self.request.user.branch
+        if not branch:
+            from rest_framework.exceptions import NotFound
+
+            raise NotFound("Select a branch to manage bill print config.")
         config, _ = BillPrintConfig.objects.get_or_create(branch=branch)
         return config
 
+    def get(self, request, *args, **kwargs):
+        branch = resolve_request_branch(request) or getattr(request.user, "branch", None)
+        if not branch:
+            return Response(None, status=status.HTTP_200_OK)
+        return self.retrieve(request, *args, **kwargs)
+
     def post(self, request, *args, **kwargs):
+        branch = resolve_request_branch(request) or getattr(request.user, "branch", None)
+        if not branch:
+            return Response(
+                {"branch": "Select a branch to manage bill print config."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         instance = self.get_object()
         serializer = self.get_serializer(instance, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)

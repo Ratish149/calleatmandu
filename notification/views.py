@@ -7,6 +7,7 @@ from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from common.branch_scope import resolve_request_branch_id
 from notification.filters import NotificationFilter
 from notification.selectors.notification_selector import NotificationSelector
 from notification.serializers import (
@@ -27,8 +28,7 @@ class NotificationPagination(PageNumberPagination):
     max_page_size = 100
 
     def get_paginated_response(self, data):
-        branch_id = getattr(getattr(self, "request", None), "user", None)
-        branch_id = getattr(branch_id, "branch_id", None) if branch_id else None
+        branch_id = resolve_request_branch_id(getattr(self, "request", None))
         unread_count = NotificationSelector.get_unread_count(branch_id=branch_id)
         return Response({
             "count": self.page.paginator.count,
@@ -57,7 +57,7 @@ class NotificationListAPIView(ListAPIView):
     ordering = ["-created_at"]
 
     def get_queryset(self):
-        branch_id = getattr(self.request.user, "branch_id", None)
+        branch_id = resolve_request_branch_id(self.request)
         return NotificationSelector.get_all_notifications(branch_id=branch_id)
 
 
@@ -71,7 +71,7 @@ class NotificationDetailAPIView(RetrieveUpdateDestroyAPIView):
     permission_classes = [AllowAny]
 
     def get_queryset(self):
-        branch_id = getattr(self.request.user, "branch_id", None)
+        branch_id = resolve_request_branch_id(self.request)
         return NotificationSelector.get_all_notifications(branch_id=branch_id)
 
 
@@ -94,7 +94,7 @@ class NotificationMarkReadAPIView(APIView):
         notification_id = serializer.validated_data.get("notification_id")
         notification_ids = serializer.validated_data.get("notification_ids")
         mark_all = serializer.validated_data.get("mark_all", False)
-        branch_id = getattr(request.user, "branch_id", None)
+        branch_id = resolve_request_branch_id(request)
 
         updated_count, unread_count = NotificationService.mark_notifications_as_read(
             notification_id=notification_id,

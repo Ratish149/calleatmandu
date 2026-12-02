@@ -129,17 +129,18 @@ class CustomerOrderActivitySelector:
 
         base_orders = Order.objects.exclude(status=Order.OrderStatus.CANCELLED)
 
-        # Multi-branch staff scoping
-        if (
+        # Branch scope: explicit override / resolved branch_id first,
+        # else lock non-privileged staff to their assigned branch.
+        if branch_id:
+            base_orders = base_orders.filter(branch_id=branch_id)
+        elif (
             user
-            and user.is_authenticated
-            and not user.is_superuser
-            and getattr(user, "role", None) != "admin"
+            and getattr(user, "is_authenticated", False)
+            and not getattr(user, "is_superuser", False)
+            and getattr(user, "role", None) not in ("admin", "superadmin")
             and getattr(user, "branch_id", None)
         ):
             base_orders = base_orders.filter(branch_id=user.branch_id)
-        elif branch_id:
-            base_orders = base_orders.filter(branch_id=branch_id)
 
         # -------------------------------------------------------------------
         # 1. Registered Customer Aggregations (Order.user is present)

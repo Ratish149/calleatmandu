@@ -9,6 +9,7 @@ from rest_framework.generics import (
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 
+from common.branch_scope import can_override_branch, resolve_request_branch_id
 from common.permissions import IsAdminRole, IsStaffOrOperationalRole
 from common.utils import CustomPagination
 from product.filters import (
@@ -42,22 +43,26 @@ from product.serializers import (
 from product.stock_utils import annotate_branch_stock, resolve_stock_branch_id
 
 
-def _kitchen_items_for_user(user):
-    """Kitchen inventory items scoped to the authenticated user's branch."""
+def _kitchen_items_for_request(request):
+    """Kitchen inventory items scoped to the effective request branch."""
     qs = KitchenInventoryItem.objects.select_related("branch").all()
-    branch_id = getattr(user, "branch_id", None)
-    if not branch_id:
-        return qs.none()
-    return qs.filter(branch_id=branch_id)
+    branch_id = resolve_request_branch_id(request)
+    if branch_id:
+        return qs.filter(branch_id=branch_id)
+    if can_override_branch(getattr(request, "user", None)):
+        return qs
+    return qs.none()
 
 
-def _kitchen_logs_for_user(user):
-    """Kitchen inventory logs scoped to the authenticated user's branch."""
+def _kitchen_logs_for_request(request):
+    """Kitchen inventory logs scoped to the effective request branch."""
     qs = KitchenInventoryLog.objects.select_related("item", "item__branch", "updated_by")
-    branch_id = getattr(user, "branch_id", None)
-    if not branch_id:
-        return qs.none()
-    return qs.filter(item__branch_id=branch_id)
+    branch_id = resolve_request_branch_id(request)
+    if branch_id:
+        return qs.filter(item__branch_id=branch_id)
+    if can_override_branch(getattr(request, "user", None)):
+        return qs
+    return qs.none()
 
 # ---------------------------------------------------------------------------
 # Category
@@ -367,7 +372,7 @@ class KitchenInventoryItemListCreateAPIView(ListCreateAPIView):
         return [IsAdminRole()]
 
     def get_queryset(self):
-        return _kitchen_items_for_user(self.request.user)
+        return _kitchen_items_for_request(self.request)
 
 
 class KitchenInventoryItemRetrieveUpdateDestroyAPIView(RetrieveUpdateDestroyAPIView):
@@ -386,7 +391,7 @@ class KitchenInventoryItemRetrieveUpdateDestroyAPIView(RetrieveUpdateDestroyAPIV
         return [IsAdminRole()]
 
     def get_queryset(self):
-        return _kitchen_items_for_user(self.request.user)
+        return _kitchen_items_for_request(self.request)
 
 
 class KitchenInventoryLogListCreateAPIView(ListCreateAPIView):
@@ -408,7 +413,7 @@ class KitchenInventoryLogListCreateAPIView(ListCreateAPIView):
     ordering = ["-date"]
 
     def get_queryset(self):
-        return _kitchen_logs_for_user(self.request.user)
+        return _kitchen_logs_for_request(self.request)
 
 
 class KitchenInventoryLogRetrieveUpdateDestroyAPIView(RetrieveUpdateDestroyAPIView):
@@ -430,7 +435,7 @@ class KitchenInventoryLogRetrieveUpdateDestroyAPIView(RetrieveUpdateDestroyAPIVi
         return [IsStaffOrOperationalRole()]
 
     def get_queryset(self):
-        return _kitchen_logs_for_user(self.request.user)
+        return _kitchen_logs_for_request(self.request)
 
     def perform_destroy(self, instance):
         from django.db import transaction

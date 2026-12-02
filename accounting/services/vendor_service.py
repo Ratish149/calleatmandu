@@ -17,9 +17,9 @@ class VendorService:
         data: Dict[str, Any],
         created_by: Optional[Any] = None,
     ) -> Vendor:
-        """Creates a new Vendor, auto-assigning the branch from the logged-in user."""
-        branch = None
-        if created_by and hasattr(created_by, "branch") and created_by.branch:
+        """Creates a new Vendor, auto-assigning branch from payload or logged-in user."""
+        branch = data.get("branch")
+        if not branch and created_by and hasattr(created_by, "branch") and created_by.branch:
             branch = created_by.branch
 
         vendor = Vendor.objects.create(
@@ -79,6 +79,8 @@ class VendorTransactionService:
         vendor = Vendor.objects.filter(id=vendor_id).select_related("branch").first()
         if vendor and vendor.branch_id:
             branch = vendor.branch
+        elif data.get("branch"):
+            branch = data.get("branch")
         elif created_by and hasattr(created_by, "branch") and created_by.branch:
             branch = created_by.branch
 

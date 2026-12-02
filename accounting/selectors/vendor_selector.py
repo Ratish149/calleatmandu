@@ -87,9 +87,13 @@ def get_vendor_summary_report(
     queryset = VendorTransaction.objects.select_related("vendor", "branch").all()
 
     # Always scope to the authenticated user's branch when available
-    resolved_branch_id = getattr(user, "branch_id", None) if user else None
-    if resolved_branch_id is None:
-        resolved_branch_id = branch_id
+    # Prefer explicit branch_id from the view (includes superadmin override).
+    resolved_branch_id = branch_id
+    if resolved_branch_id is None and user is not None:
+        from common.branch_scope import can_override_branch
+
+        if not can_override_branch(user):
+            resolved_branch_id = getattr(user, "branch_id", None)
 
     # Scope by vendor.branch so totals match VendorSerializer
     # (total_amount_to_be_paid / total_amount_paid sum all txs for the vendor).

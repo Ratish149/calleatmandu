@@ -1,3 +1,4 @@
+from common.branch_scope import resolve_request_branch
 from django.utils import timezone
 from rest_framework import serializers
 
@@ -152,6 +153,10 @@ class CashExpenditureSerializer(serializers.ModelSerializer):
     def create(self, validated_data):
         request = self.context.get("request")
         user = request.user if request and request.user.is_authenticated else None
+        if not validated_data.get("branch"):
+            branch = resolve_request_branch(request)
+            if branch:
+                validated_data["branch"] = branch
         return CashExpenditureService.create_entry(validated_data, created_by=user)
 
     def update(self, instance, validated_data):
@@ -313,6 +318,10 @@ class VendorSerializer(serializers.ModelSerializer):
     def create(self, validated_data):
         request = self.context.get("request")
         user = request.user if request and request.user.is_authenticated else None
+        if not validated_data.get("branch"):
+            branch = resolve_request_branch(request)
+            if branch:
+                validated_data["branch"] = branch
         return VendorService.create_vendor(validated_data, created_by=user)
 
     def update(self, instance, validated_data):
@@ -409,6 +418,10 @@ class VendorTransactionSerializer(serializers.ModelSerializer):
         data = dict(validated_data)
         if "vendor" in data:
             data["vendor_id"] = data.pop("vendor").pk
+        if not data.get("branch"):
+            branch = resolve_request_branch(request)
+            if branch:
+                data["branch"] = branch
         return VendorTransactionService.create_transaction(data, created_by=user)
 
     def update(self, instance, validated_data):
@@ -614,6 +627,10 @@ class CreditOwnerSerializer(serializers.ModelSerializer):
     def create(self, validated_data):
         request = self.context.get("request")
         user = request.user if request and request.user.is_authenticated else None
+        if not validated_data.get("branch"):
+            branch = resolve_request_branch(request)
+            if branch:
+                validated_data["branch"] = branch
         return CreditOwnerService.create_credit_owner(validated_data, created_by=user)
 
     def update(self, instance, validated_data):
@@ -717,7 +734,9 @@ class CreditEntrySerializer(serializers.ModelSerializer):
     def create(self, validated_data):
         request = self.context.get("request")
         user = request.user if request and request.user.is_authenticated else None
-        branch = getattr(user, "branch", None) if user else None
+        branch = resolve_request_branch(request) or (
+            getattr(user, "branch", None) if user else None
+        )
 
         cash_entry = validated_data.get("cash_entry")
         entry_date = validated_data.get("date")

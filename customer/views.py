@@ -11,6 +11,7 @@ from rest_framework.generics import (
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from common.branch_scope import resolve_request_branch_id
 from common.permissions import IsStaffOrOperationalRole
 from common.utils import CustomPagination
 from customer.filters import (
@@ -56,16 +57,10 @@ class CustomerOrderActivityListAPIView(GenericAPIView):
     filterset_class = CustomerOrderActivityFilter
 
     def get_queryset(self):
-        user = self.request.user
         queryset = Order.objects.exclude(status=Order.OrderStatus.CANCELLED)
-        if (
-            user
-            and user.is_authenticated
-            and not user.is_superuser
-            and getattr(user, "role", None) != "admin"
-            and getattr(user, "branch_id", None)
-        ):
-            return queryset.filter(branch_id=user.branch_id)
+        branch_id = resolve_request_branch_id(self.request)
+        if branch_id:
+            return queryset.filter(branch_id=branch_id)
         return queryset
 
     def get(self, request, *args, **kwargs):
@@ -103,10 +98,8 @@ class CustomerOrderActivityListAPIView(GenericAPIView):
             elif st in ("inactive", "false", "0", "no"):
                 is_active = False
 
-        branch_param = params.get("branch")
-        branch_id = (
-            int(branch_param) if branch_param and str(branch_param).isdigit() else None
-        )
+        # Prefer X-Branch-ID / ?branch= via shared resolver (superadmin switcher)
+        branch_id = resolve_request_branch_id(request)
 
         is_reorder_param = params.get("is_reorder")
         is_reorder = None
@@ -183,15 +176,9 @@ class CustomerFollowUpListCreateAPIView(ListCreateAPIView):
         queryset = CustomerFollowUp.objects.select_related(
             "user", "created_by", "branch"
         ).all()
-        user = self.request.user
-        if (
-            user
-            and user.is_authenticated
-            and not user.is_superuser
-            and getattr(user, "role", None) != "admin"
-            and getattr(user, "branch_id", None)
-        ):
-            queryset = queryset.filter(branch_id=user.branch_id)
+        branch_id = resolve_request_branch_id(self.request)
+        if branch_id:
+            queryset = queryset.filter(branch_id=branch_id)
 
         phone_number = self.kwargs.get("phone_number")
         if phone_number:

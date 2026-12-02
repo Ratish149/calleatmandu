@@ -17,6 +17,7 @@ from product.stock_utils import (
     resolve_stock_branch_id,
     set_product_branch_stock,
 )
+from common.branch_scope import can_override_branch, resolve_request_branch, resolve_request_branch_id
 
 # ---------------------------------------------------------------------------
 # Category
@@ -266,10 +267,7 @@ class ProductCreateSerializer(serializers.ModelSerializer):
 
     def _resolve_write_branch_id(self):
         request = self.context.get("request")
-        user = getattr(request, "user", None) if request else None
-        if user and getattr(user, "is_authenticated", False):
-            return getattr(user, "branch_id", None)
-        return None
+        return resolve_request_branch_id(request)
 
     def validate_extras(self, value):
         """Parse JSON string and validate each extra entry."""
@@ -418,14 +416,13 @@ class KitchenInventoryItemSerializer(serializers.ModelSerializer):
 
     def create(self, validated_data):
         request = self.context.get("request")
-        user = getattr(request, "user", None) if request else None
-        branch = getattr(user, "branch", None) if user else None
+        branch = resolve_request_branch(request)
         if not branch:
             raise serializers.ValidationError(
                 {
                     "branch": (
-                        "Your account has no branch assigned. "
-                        "Assign a branch to create kitchen inventory items."
+                        "Select a branch (or assign one to your account) "
+                        "to create kitchen inventory items."
                     )
                 }
             )
@@ -502,8 +499,7 @@ class KitchenInventoryLogSerializer(serializers.ModelSerializer):
 
     def validate_item(self, item):
         request = self.context.get("request")
-        user = getattr(request, "user", None) if request else None
-        branch_id = getattr(user, "branch_id", None) if user else None
+        branch_id = resolve_request_branch_id(request)
         if branch_id and item.branch_id != branch_id:
             raise serializers.ValidationError(
                 "This inventory item does not belong to your branch."

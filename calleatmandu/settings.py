@@ -14,6 +14,7 @@ import os
 from datetime import timedelta
 from pathlib import Path
 
+from corsheaders.defaults import default_headers
 from dotenv import load_dotenv
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
@@ -114,6 +115,11 @@ DATABASES = {
 
 CORS_ALLOW_ALL_ORIGINS = True
 CORS_ALLOW_CREDENTIALS = True
+
+# Superadmin branch switcher sends this header; must be allowed for browser preflight.
+CORS_ALLOW_HEADERS = list(default_headers) + [
+    "x-branch-id",
+]
 
 CORS_ALLOWED_ORIGINS = [
     "http://localhost:3000",

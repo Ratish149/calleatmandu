@@ -9,6 +9,7 @@ from common.models import BaseModel
 
 class User(AbstractUser):
     ROLE_CHOICES = (
+        ("superadmin", "Super Admin"),
         ("admin", "Admin"),
         ("reception", "Reception"),
         ("rider", "Rider"),

@@ -17,6 +17,7 @@ from tracking.serializers import (
     RiderLocationUpdateSerializer,
     RiderToggleOnlineSerializer,
 )
+from common.branch_scope import resolve_request_branch_id
 from tracking.services.tracking_service import (
     disconnect_rider_session,
     toggle_rider_online_status,
@@ -103,7 +104,7 @@ class AdminRiderListTrackingAPIView(ListAPIView):
     filterset_class = RiderLocationFilter
 
     def get_queryset(self):
-        branch_id = getattr(self.request.user, "branch_id", None)
+        branch_id = resolve_request_branch_id(self.request)
         return get_active_riders_locations_qs(branch_id=branch_id)
 
 

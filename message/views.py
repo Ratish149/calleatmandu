@@ -27,18 +27,17 @@ logger = logging.getLogger(__name__)
 
 
 def get_branch_id_from_request(request) -> Optional[Union[int, str]]:
-    """Extract branch ID based on the authenticated user's token.
+    """Extract branch ID using shared branch scope (superadmin may override)."""
+    from common.branch_scope import can_override_branch, resolve_request_branch_id
 
-    Prioritizes the logged in user's assigned branch from the authentication token (request.user.branch_id).
-    If the user has no assigned branch (e.g. admin) or is unauthenticated,
-    falls back to query parameters, request headers, or request body.
-    """
-    if (
-        request.user
-        and request.user.is_authenticated
-        and getattr(request.user, "branch_id", None)
-    ):
-        return request.user.branch_id
+    user = getattr(request, "user", None)
+    if can_override_branch(user):
+        resolved = resolve_request_branch_id(request)
+        if resolved is not None:
+            return resolved
+        # Fall through to body/query for messaging connect flows when All is selected
+    elif user and user.is_authenticated and getattr(user, "branch_id", None):
+        return user.branch_id
 
     branch_val = (
         request.query_params.get("branch_id")
