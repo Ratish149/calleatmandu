@@ -103,6 +103,12 @@ class OrderCreateSerializer(serializers.Serializer):
     delivery_location = serializers.CharField(
         max_length=255, required=False, allow_null=True
     )
+    branch = serializers.PrimaryKeyRelatedField(
+        queryset=Branch.objects.all(),
+        required=False,
+        allow_null=True,
+        help_text="Optional selected city/branch. Defaults to nearest from coordinates.",
+    )
     latitude = serializers.FloatField(required=False, allow_null=True)
     longitude = serializers.FloatField(required=False, allow_null=True)
     special_note = serializers.CharField(

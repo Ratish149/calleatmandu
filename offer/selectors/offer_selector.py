@@ -28,19 +28,27 @@ def get_active_offers(now=None):
     return active_offers
 
 
-def calculate_product_offer_price(product, active_offers):
+def calculate_product_offer_price(product, active_offers, base_price=None):
     """
     Calculates the best offer price for a product based on applicable active offers
     (scoped to product, subcategory, category, or cart/any).
+
+    ``base_price`` may be the branch-resolved price; defaults to ``product.price``.
 
     Returns:
         float: The discounted price rounded to 2 decimal places if an offer applies
                and reduces the price, otherwise None.
     """
-    if not product or not product.price:
+    if base_price is not None:
+        original_price = float(base_price)
+    elif product and product.price:
+        original_price = float(product.price)
+    else:
         return None
 
-    original_price = float(product.price)
+    if not product or original_price <= 0:
+        return None
+
     best_price = original_price
 
     for offer in active_offers:

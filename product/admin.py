@@ -6,6 +6,7 @@ from product.models import (
     KitchenInventoryItem,
     KitchenInventoryLog,
     Product,
+    ProductBranchPrice,
     ProductBranchStock,
     ProductExtra,
     ProductImage,
@@ -46,6 +47,12 @@ class ProductBranchStockInline(TabularInline):
     autocomplete_fields = ["branch"]
 
 
+class ProductBranchPriceInline(TabularInline):
+    model = ProductBranchPrice
+    extra = 0
+    autocomplete_fields = ["branch"]
+
+
 @admin.register(Product)
 class ProductAdmin(ModelAdmin):
     list_display = [
@@ -63,13 +70,27 @@ class ProductAdmin(ModelAdmin):
     list_filter = ["type", "is_best_seller", "category", "sub_category"]
     search_fields = ["name", "slug", "description"]
     prepopulated_fields = {"slug": ("name",)}
-    inlines = [ProductExtraInline, ProductImageInline, ProductBranchStockInline]
+    inlines = [
+        ProductExtraInline,
+        ProductImageInline,
+        ProductBranchStockInline,
+        ProductBranchPriceInline,
+    ]
     ordering = ["-created_at"]
 
 
 @admin.register(ProductBranchStock)
 class ProductBranchStockAdmin(ModelAdmin):
     list_display = ["product", "branch", "stock", "updated_at"]
+    list_filter = ["branch"]
+    search_fields = ["product__name", "branch__name"]
+    autocomplete_fields = ["product", "branch"]
+    ordering = ["product__name", "branch__name"]
+
+
+@admin.register(ProductBranchPrice)
+class ProductBranchPriceAdmin(ModelAdmin):
+    list_display = ["product", "branch", "price", "updated_at"]
     list_filter = ["branch"]
     search_fields = ["product__name", "branch__name"]
     autocomplete_fields = ["product", "branch"]

@@ -7,7 +7,9 @@ from order.models import ActivityLog, Order, OrderItem, OrderItemExtra
 from order.services.activity_log_service import ActivityLogService
 from order.services.branch_service import BranchAssignmentService
 from order.services.order_websocket_service import OrderWebSocketService
+from account.models import Branch
 from product.models import Product, ProductExtra
+from product.price_utils import get_product_price_for_branch
 from product.stock_utils import deduct_branch_stock, restore_branch_stock
 
 
@@ -186,10 +188,20 @@ class OrderService:
         lon = order_data.get("longitude")
         promo_code_str = order_data.get("promo_code")
 
-        # 1. Automatically find nearest active branch
-        nearest_branch = BranchAssignmentService.get_nearest_active_branch(
-            latitude=lat, longitude=lon
-        )
+        # 1. Prefer explicit customer-selected branch, else nearest active branch
+        payload_branch = order_data.pop("branch", None)
+        if isinstance(payload_branch, Branch):
+            nearest_branch = payload_branch
+        elif payload_branch:
+            nearest_branch = Branch.objects.filter(pk=payload_branch).first()
+            if not nearest_branch:
+                raise ValueError("Selected branch does not exist.")
+        else:
+            nearest_branch = BranchAssignmentService.get_nearest_active_branch(
+                latitude=lat, longitude=lon
+            )
+
+        assigned_branch_id = getattr(nearest_branch, "id", None)
 
         # 2. Fetch products
         product_ids = [item["product_id"] for item in cart_items_data]
@@ -221,7 +233,7 @@ class OrderService:
             if not product:
                 raise ValueError(f"Product with ID {p_id} does not exist.")
 
-            unit_price = product.price
+            unit_price = get_product_price_for_branch(product, assigned_branch_id)
 
             # Resolve & validate extras for this item
             resolved_extras = []
@@ -557,7 +569,9 @@ class OrderService:
             if not product:
                 raise ValueError(f"Product with ID {p_id} does not exist.")
 
-            unit_price = product.price
+            unit_price = get_product_price_for_branch(
+                product, getattr(assigned_branch, "id", None)
+            )
 
             resolved_extras = []
             extras_price_per_unit = 0.0
@@ -1069,11 +1083,15 @@ class OrderService:
         items_removed = []
         subtotal = 0.0
 
+        order_branch_id = getattr(order, "branch_id", None)
+
         for item in normalised:
             key = (item["product_id"], item["extra_ids"])
             product = products_map[item["product_id"]]
             qty = item["quantity"]
-            unit_price = float(product.price)
+            unit_price = float(
+                get_product_price_for_branch(product, order_branch_id)
+            )
             extras_price_per_unit = sum(
                 float(extras_map[eid].additional_price)
                 for eid in item["extra_ids"]

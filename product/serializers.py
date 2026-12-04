@@ -8,9 +8,15 @@ from product.models import (
     KitchenInventoryItem,
     KitchenInventoryLog,
     Product,
+    ProductBranchPrice,
     ProductExtra,
     ProductImage,
     Subcategory,
+)
+from product.price_utils import (
+    get_product_price_for_branch,
+    resolve_price_branch_id,
+    sync_product_branch_prices,
 )
 from product.stock_utils import (
     get_product_stock_for_branch,
@@ -116,6 +122,8 @@ class ProductListSerializer(serializers.ModelSerializer):
 
     category_name = serializers.CharField(source="category.name", read_only=True)
     image = serializers.FileField(source="thumbnail_image", read_only=True)
+    price = serializers.SerializerMethodField()
+    base_price = serializers.FloatField(source="price", read_only=True)
     offer_price = serializers.SerializerMethodField()
     stock = serializers.SerializerMethodField()
     extras = ProductExtraSerializer(many=True, read_only=True)
@@ -128,6 +136,7 @@ class ProductListSerializer(serializers.ModelSerializer):
             "slug",
             "category_name",
             "price",
+            "base_price",
             "offer_price",
             "prepare_time",
             "stock",
@@ -137,6 +146,15 @@ class ProductListSerializer(serializers.ModelSerializer):
             "extras",
             "take_order",
         ]
+
+    def _price_branch_id(self):
+        branch_id = self.context.get("price_branch_id")
+        if branch_id is None:
+            branch_id = resolve_price_branch_id(self.context.get("request"))
+        return branch_id
+
+    def get_price(self, obj):
+        return get_product_price_for_branch(obj, self._price_branch_id())
 
     def get_stock(self, obj):
         if hasattr(obj, "branch_stock"):
@@ -152,12 +170,23 @@ class ProductListSerializer(serializers.ModelSerializer):
             if not hasattr(self, "_cached_active_offers"):
                 self._cached_active_offers = get_active_offers()
             active_offers = self._cached_active_offers
-        return calculate_product_offer_price(obj, active_offers)
+        return calculate_product_offer_price(
+            obj, active_offers, base_price=self.get_price(obj)
+        )
 
 
 # ---------------------------------------------------------------------------
 # Product — detail (read)
 # ---------------------------------------------------------------------------
+
+
+class ProductBranchPriceSerializer(serializers.ModelSerializer):
+    branch_id = serializers.IntegerField(source="branch.id", read_only=True)
+    branch_name = serializers.CharField(source="branch.name", read_only=True)
+
+    class Meta:
+        model = ProductBranchPrice
+        fields = ["id", "branch_id", "branch_name", "price"]
 
 
 class ProductDetailSerializer(serializers.ModelSerializer):
@@ -169,6 +198,9 @@ class ProductDetailSerializer(serializers.ModelSerializer):
     )
     extras = ProductExtraSerializer(many=True, read_only=True)
     images = ProductImageSerializer(many=True, read_only=True)
+    price = serializers.SerializerMethodField()
+    base_price = serializers.FloatField(source="price", read_only=True)
+    branch_prices = ProductBranchPriceSerializer(many=True, read_only=True)
     offer_price = serializers.SerializerMethodField()
     stock = serializers.SerializerMethodField()
 
@@ -180,6 +212,8 @@ class ProductDetailSerializer(serializers.ModelSerializer):
             "slug",
             "description",
             "price",
+            "base_price",
+            "branch_prices",
             "cost_price",
             "offer_price",
             "type",
@@ -199,6 +233,15 @@ class ProductDetailSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = ["id", "slug", "created_at", "updated_at"]
 
+    def _price_branch_id(self):
+        branch_id = self.context.get("price_branch_id")
+        if branch_id is None:
+            branch_id = resolve_price_branch_id(self.context.get("request"))
+        return branch_id
+
+    def get_price(self, obj):
+        return get_product_price_for_branch(obj, self._price_branch_id())
+
     def get_stock(self, obj):
         if hasattr(obj, "branch_stock"):
             return int(obj.branch_stock or 0)
@@ -213,7 +256,9 @@ class ProductDetailSerializer(serializers.ModelSerializer):
             if not hasattr(self, "_cached_active_offers"):
                 self._cached_active_offers = get_active_offers()
             active_offers = self._cached_active_offers
-        return calculate_product_offer_price(obj, active_offers)
+        return calculate_product_offer_price(
+            obj, active_offers, base_price=self.get_price(obj)
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -229,6 +274,7 @@ class ProductCreateSerializer(serializers.ModelSerializer):
       name, description, price, type, thumbnail_image, category, sub_category, is_best_seller, prepare_time, stock — standard fields
       extras      — JSON string, e.g. '[{"name":"Extra Cheese","additional_price":50}]'
       images      — one or more image files (send multiple 'images' fields)
+      branch_prices — JSON string, e.g. '[{"branch_id":1,"price":450}]' (null price clears override)
     """
 
     extras = serializers.CharField(
@@ -245,6 +291,12 @@ class ProductCreateSerializer(serializers.ModelSerializer):
     )
 
     stock = serializers.IntegerField(required=False, min_value=0, write_only=True)
+    branch_prices = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        write_only=True,
+        help_text='JSON array, e.g. [{"branch_id":1,"price":450}]',
+    )
 
     class Meta:
         model = Product
@@ -263,11 +315,20 @@ class ProductCreateSerializer(serializers.ModelSerializer):
             "images",
             "take_order",
             "stock",
+            "branch_prices",
         ]
 
     def _resolve_write_branch_id(self):
         request = self.context.get("request")
         return resolve_request_branch_id(request)
+
+    def _allowed_branch_ids_for_prices(self):
+        request = self.context.get("request")
+        user = getattr(request, "user", None) if request else None
+        if can_override_branch(user):
+            return None  # any branch
+        branch_id = resolve_request_branch_id(request)
+        return {branch_id} if branch_id else set()
 
     def validate_extras(self, value):
         """Parse JSON string and validate each extra entry."""
@@ -294,10 +355,27 @@ class ProductCreateSerializer(serializers.ModelSerializer):
 
         return validated
 
+    def validate_branch_prices(self, value):
+        if value in (None, ""):
+            return None
+        if isinstance(value, list):
+            data = value
+        else:
+            try:
+                data = json.loads(value)
+            except (json.JSONDecodeError, TypeError):
+                raise serializers.ValidationError(
+                    'Invalid JSON. Expected format: [{"branch_id": 1, "price": 450}]'
+                )
+        if not isinstance(data, list):
+            raise serializers.ValidationError("branch_prices must be a JSON array.")
+        return data
+
     def create(self, validated_data):
         extras_data = validated_data.pop("extras", [])
         images_data = validated_data.pop("images", [])
         stock = validated_data.pop("stock", None)
+        branch_prices = validated_data.pop("branch_prices", None)
 
         product = Product.objects.create(**validated_data)
 
@@ -320,11 +398,18 @@ class ProductCreateSerializer(serializers.ModelSerializer):
         if stock is not None and branch_id:
             set_product_branch_stock(product.pk, branch_id, stock)
 
+        if branch_prices is not None:
+            sync_product_branch_prices(
+                product.pk,
+                branch_prices,
+                allowed_branch_ids=self._allowed_branch_ids_for_prices(),
+            )
+
         # Re-fetch with all relations for the response
         return (
             Product.objects
             .select_related("category", "sub_category")
-            .prefetch_related("extras", "images")
+            .prefetch_related("extras", "images", "branch_prices__branch")
             .get(pk=product.pk)
         )
 
@@ -332,6 +417,7 @@ class ProductCreateSerializer(serializers.ModelSerializer):
         extras_data = validated_data.pop("extras", None)
         images_data = validated_data.pop("images", None)
         stock = validated_data.pop("stock", None)
+        branch_prices = validated_data.pop("branch_prices", None)
 
         for attr, value in validated_data.items():
             setattr(instance, attr, value)
@@ -357,10 +443,17 @@ class ProductCreateSerializer(serializers.ModelSerializer):
         if stock is not None and branch_id:
             set_product_branch_stock(instance.pk, branch_id, stock)
 
+        if branch_prices is not None:
+            sync_product_branch_prices(
+                instance.pk,
+                branch_prices,
+                allowed_branch_ids=self._allowed_branch_ids_for_prices(),
+            )
+
         return (
             Product.objects
             .select_related("category", "sub_category")
-            .prefetch_related("extras", "images")
+            .prefetch_related("extras", "images", "branch_prices__branch")
             .get(pk=instance.pk)
         )
 

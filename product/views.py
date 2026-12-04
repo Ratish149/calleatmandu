@@ -40,7 +40,22 @@ from product.serializers import (
     ProductListSerializer,
     SubcategorySerializer,
 )
+from product.price_utils import annotate_branch_price, resolve_price_branch_id
 from product.stock_utils import annotate_branch_stock, resolve_stock_branch_id
+
+
+def _annotate_product_branch_fields(qs, request):
+    stock_branch_id = resolve_stock_branch_id(request)
+    price_branch_id = resolve_price_branch_id(request)
+    qs = annotate_branch_stock(qs, stock_branch_id)
+    return annotate_branch_price(qs, price_branch_id)
+
+
+def _product_serializer_branch_context(request):
+    return {
+        "stock_branch_id": resolve_stock_branch_id(request),
+        "price_branch_id": resolve_price_branch_id(request),
+    }
 
 
 def _kitchen_items_for_request(request):
@@ -140,18 +155,17 @@ class ProductListCreateAPIView(ListCreateAPIView):
         return [IsAuthenticated()]
 
     def get_queryset(self):
-        branch_id = resolve_stock_branch_id(self.request)
         qs = (
             Product.objects
             .select_related("category", "sub_category")
             .prefetch_related("extras")
             .order_by("-created_at")
         )
-        return annotate_branch_stock(qs, branch_id)
+        return _annotate_product_branch_fields(qs, self.request)
 
     def get_serializer_context(self):
         context = super().get_serializer_context()
-        context["stock_branch_id"] = resolve_stock_branch_id(self.request)
+        context.update(_product_serializer_branch_context(self.request))
         return context
 
     def create(self, request, *args, **kwargs):
@@ -160,13 +174,12 @@ class ProductListCreateAPIView(ListCreateAPIView):
         )
         serializer.is_valid(raise_exception=True)
         product = serializer.save()
-        branch_id = resolve_stock_branch_id(request)
-        product = annotate_branch_stock(
+        product = _annotate_product_branch_fields(
             Product.objects
             .select_related("category", "sub_category")
-            .prefetch_related("extras", "images")
+            .prefetch_related("extras", "images", "branch_prices__branch")
             .filter(pk=product.pk),
-            branch_id,
+            request,
         ).first()
         response_serializer = ProductDetailSerializer(
             product, context=self.get_serializer_context()
@@ -184,17 +197,16 @@ class ProductRetrieveUpdateDestroyAPIView(RetrieveUpdateDestroyAPIView):
         return [IsAuthenticated()]
 
     def get_queryset(self):
-        branch_id = resolve_stock_branch_id(self.request)
         qs = (
             Product.objects
             .select_related("category", "sub_category")
-            .prefetch_related("extras", "images")
+            .prefetch_related("extras", "images", "branch_prices__branch")
         )
-        return annotate_branch_stock(qs, branch_id)
+        return _annotate_product_branch_fields(qs, self.request)
 
     def get_serializer_context(self):
         context = super().get_serializer_context()
-        context["stock_branch_id"] = resolve_stock_branch_id(self.request)
+        context.update(_product_serializer_branch_context(self.request))
         return context
 
     def get_serializer_class(self):
@@ -213,13 +225,12 @@ class ProductRetrieveUpdateDestroyAPIView(RetrieveUpdateDestroyAPIView):
         )
         serializer.is_valid(raise_exception=True)
         product = serializer.save()
-        branch_id = resolve_stock_branch_id(request)
-        product = annotate_branch_stock(
+        product = _annotate_product_branch_fields(
             Product.objects
             .select_related("category", "sub_category")
-            .prefetch_related("extras", "images")
+            .prefetch_related("extras", "images", "branch_prices__branch")
             .filter(pk=product.pk),
-            branch_id,
+            request,
         ).first()
         response_serializer = ProductDetailSerializer(
             product, context=self.get_serializer_context()
@@ -333,14 +344,13 @@ class RelatedProductListAPIView(ListAPIView):
 
     def get_queryset(self):
         product_slug = self.kwargs.get("product_slug") or self.kwargs.get("slug")
-        branch_id = resolve_stock_branch_id(self.request)
-        return annotate_branch_stock(
-            get_related_products_by_slug(product_slug), branch_id
+        return _annotate_product_branch_fields(
+            get_related_products_by_slug(product_slug), self.request
         )
 
     def get_serializer_context(self):
         context = super().get_serializer_context()
-        context["stock_branch_id"] = resolve_stock_branch_id(self.request)
+        context.update(_product_serializer_branch_context(self.request))
         return context
 
 
