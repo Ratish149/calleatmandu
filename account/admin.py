@@ -15,7 +15,7 @@ from .models import Branch, User
 class CustomUserCreationForm(UnfoldUserCreationForm):
     class Meta(UnfoldUserCreationForm.Meta):
         model = User
-        fields = ("username", "email", "role", "branch")
+        fields = ("username", "email", "role", "branch", "branches")
 
 
 @admin.register(User)
@@ -24,8 +24,9 @@ class CustomUserAdmin(BaseUserAdmin, ModelAdmin):
     add_form = CustomUserCreationForm
     change_password_form = AdminPasswordChangeForm
 
+    filter_horizontal = ("branches", "groups", "user_permissions")
     fieldsets = BaseUserAdmin.fieldsets + (
-        ("Role & Branch Info", {"fields": ("role", "branch")}),
+        ("Role & Branch Info", {"fields": ("role", "branch", "branches")}),
     )
     add_fieldsets = (
         (
@@ -37,6 +38,7 @@ class CustomUserAdmin(BaseUserAdmin, ModelAdmin):
                     "email",
                     "role",
                     "branch",
+                    "branches",
                     "usable_password",
                     "password1",
                     "password2",
@@ -45,7 +47,7 @@ class CustomUserAdmin(BaseUserAdmin, ModelAdmin):
         ),
     )
     list_display = ("username", "email", "role", "branch", "is_staff", "is_active")
-    list_filter = ("role", "branch", "is_staff", "is_active")
+    list_filter = ("role", "branch", "branches", "is_staff", "is_active")
 
 
 @admin.register(Branch)

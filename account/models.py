@@ -21,6 +21,7 @@ class User(AbstractUser):
     )
     role = models.CharField(max_length=50, choices=ROLE_CHOICES, default="customer")
     phone_number = models.CharField(max_length=20, blank=True, null=True)
+    # Primary / default branch (kept for backwards compatibility).
     branch = models.ForeignKey(
         "Branch",
         on_delete=models.SET_NULL,
@@ -28,11 +29,33 @@ class User(AbstractUser):
         blank=True,
         related_name="users",
     )
+    # All branches this user may access (multi-branch switcher).
+    branches = models.ManyToManyField(
+        "Branch",
+        blank=True,
+        related_name="assigned_users",
+        help_text="Branches this user can access. Primary `branch` is kept in sync as the default.",
+    )
 
     class Meta:
         db_table = "account_user"
         verbose_name = "user"
         verbose_name_plural = "users"
+
+    def get_accessible_branch_ids(self) -> list[int]:
+        """Union of M2M branches and primary branch FK."""
+        ids = set(self.branches.values_list("id", flat=True))
+        if self.branch_id:
+            ids.add(self.branch_id)
+        return sorted(ids)
+
+    def can_switch_branches(self) -> bool:
+        """Superadmin, or staff with access to more than one branch."""
+        if getattr(self, "is_superuser", False):
+            return True
+        if self.role == "superadmin":
+            return True
+        return len(self.get_accessible_branch_ids()) > 1
 
 
 class Branch(BaseModel):

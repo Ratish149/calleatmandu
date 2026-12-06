@@ -41,7 +41,11 @@ class UserListAPIView(ListAPIView):
     API view to list users with filtering by role and search.
     """
 
-    queryset = User.objects.select_related("branch").order_by("-date_joined")
+    queryset = (
+        User.objects.select_related("branch")
+        .prefetch_related("branches")
+        .order_by("-date_joined")
+    )
     serializer_class = UserSerializer
     permission_classes = [IsStaffOrOperationalRole]
     filter_backends = [DjangoFilterBackend, SearchFilter]
@@ -50,10 +54,14 @@ class UserListAPIView(ListAPIView):
     pagination_class = CustomPagination
 
     def get_queryset(self):
+        from django.db.models import Q
+
         qs = super().get_queryset().exclude(role="customer")
         branch_id = resolve_request_branch_id(self.request)
         if branch_id:
-            qs = qs.filter(branch_id=branch_id)
+            qs = qs.filter(
+                Q(branch_id=branch_id) | Q(branches__id=branch_id)
+            ).distinct()
         return qs
 
 
@@ -62,7 +70,7 @@ class UserRetrieveUpdateDestroyAPIView(RetrieveUpdateDestroyAPIView):
     API view to retrieve, edit (PUT/PATCH), or delete a user instance by ID.
     """
 
-    queryset = User.objects.select_related("branch")
+    queryset = User.objects.select_related("branch").prefetch_related("branches")
     permission_classes = [IsStaffOrOperationalRole]
 
     def get_serializer_class(self):
@@ -80,7 +88,11 @@ class UserMeAPIView(RetrieveUpdateAPIView):
     http_method_names = ["get", "patch", "head", "options"]
 
     def get_object(self):
-        return User.objects.select_related("branch").get(pk=self.request.user.pk)
+        return (
+            User.objects.select_related("branch")
+            .prefetch_related("branches")
+            .get(pk=self.request.user.pk)
+        )
 
     def get_serializer_class(self):
         if self.request.method == "PATCH":

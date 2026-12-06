@@ -17,6 +17,9 @@ class UserSerializer(serializers.ModelSerializer):
     """
 
     full_name = serializers.SerializerMethodField()
+    branches = serializers.PrimaryKeyRelatedField(
+        many=True, queryset=Branch.objects.all(), required=False
+    )
 
     class Meta:
         model = User
@@ -30,6 +33,7 @@ class UserSerializer(serializers.ModelSerializer):
             "phone_number",
             "role",
             "branch",
+            "branches",
         )
         read_only_fields = ("id",)
 
@@ -37,13 +41,25 @@ class UserSerializer(serializers.ModelSerializer):
         name = f"{obj.first_name} {obj.last_name}".strip()
         return name if name else obj.username
 
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        # Ensure branches always includes primary for older clients / partial sync.
+        ids = instance.get_accessible_branch_ids()
+        data["branches"] = ids
+        return data
+
 
 class UserUpdateSerializer(serializers.ModelSerializer):
     """
-    Serializer for updating user details (first_name, last_name, email, phone_number, role, branch).
+    Serializer for updating user details (first_name, last_name, email, phone_number, role, branch, branches).
     """
 
     full_name = serializers.SerializerMethodField()
+    branches = serializers.PrimaryKeyRelatedField(
+        many=True,
+        queryset=Branch.objects.all(),
+        required=False,
+    )
 
     class Meta:
         model = User
@@ -57,6 +73,7 @@ class UserUpdateSerializer(serializers.ModelSerializer):
             "phone_number",
             "role",
             "branch",
+            "branches",
         )
         read_only_fields = ("id",)
 
@@ -92,6 +109,51 @@ class UserUpdateSerializer(serializers.ModelSerializer):
                 )
         return value
 
+    def update(self, instance, validated_data):
+        branches = validated_data.pop("branches", serializers.empty)
+        branches_provided = branches is not serializers.empty
+        branch = validated_data.get("branch", serializers.empty)
+        branch_provided = branch is not serializers.empty
+
+        full_name = self.initial_data.get("full_name")
+        if full_name:
+            names = str(full_name).strip().split(" ", 1)
+            validated_data["first_name"] = names[0]
+            validated_data["last_name"] = names[1] if len(names) > 1 else ""
+
+        instance = super().update(instance, validated_data)
+
+        if branches_provided:
+            branch_list = list(branches or [])
+            instance.branches.set(branch_list)
+            if branch_provided:
+                if branch is not None and (
+                    not branch_list or branch in branch_list
+                ):
+                    instance.branch = branch
+                elif branch is None and not branch_list:
+                    instance.branch = None
+                elif branch_list:
+                    instance.branch = branch_list[0]
+            elif branch_list:
+                if instance.branch_id not in {b.pk for b in branch_list}:
+                    instance.branch = branch_list[0]
+            else:
+                instance.branch = None
+            instance.save(update_fields=["branch"])
+        elif branch_provided:
+            if branch is not None:
+                instance.branches.set([branch])
+            else:
+                instance.branches.clear()
+
+        return instance
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        data["branches"] = instance.get_accessible_branch_ids()
+        return data
+
 
 class SignupSerializer(serializers.Serializer):
     """
@@ -109,6 +171,11 @@ class SignupSerializer(serializers.Serializer):
     )
     branch = serializers.PrimaryKeyRelatedField(
         queryset=Branch.objects.all(), required=False, allow_null=True, default=None
+    )
+    branches = serializers.PrimaryKeyRelatedField(
+        many=True,
+        queryset=Branch.objects.all(),
+        required=False,
     )
 
     def validate_email(self, value):
@@ -130,6 +197,7 @@ class SignupSerializer(serializers.Serializer):
         return value
 
     def create(self, validated_data):
+        branches = validated_data.pop("branches", None)
         return register_user(
             full_name=validated_data["full_name"],
             email=validated_data["email"],
@@ -137,6 +205,7 @@ class SignupSerializer(serializers.Serializer):
             phone_number=validated_data.get("phone_number", ""),
             role=validated_data.get("role", "customer"),
             branch=validated_data.get("branch"),
+            branches=branches,
         )
 
 

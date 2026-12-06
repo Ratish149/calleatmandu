@@ -1,12 +1,11 @@
 """
 Resolve effective branch scope for API requests.
 
-Normal staff/admins are locked to ``user.branch_id``.
-``superadmin`` (and Django ``is_superuser``) may override via:
-  - ``X-Branch-ID`` header, or
-  - ``?branch=`` / ``?branch_id=`` query param
-
-Omitting the override (or sending ``all``) means company-wide / all branches.
+- ``superadmin`` (and Django ``is_superuser``) may view all branches or
+  override via ``X-Branch-ID`` / ``?branch=``.
+- Staff with multiple assigned branches may switch among those branches only
+  (same header/query); they cannot view company-wide "all".
+- Everyone else is locked to their primary / only accessible branch.
 """
 
 from __future__ import annotations
@@ -25,11 +24,39 @@ def is_admin_like(user) -> bool:
 
 
 def can_override_branch(user) -> bool:
+    """True when the user may view company-wide (all branches)."""
     if not user or not getattr(user, "is_authenticated", False):
         return False
     if getattr(user, "is_superuser", False):
         return True
     return getattr(user, "role", None) == "superadmin"
+
+
+def get_accessible_branch_ids(user) -> list[int]:
+    if not user or not getattr(user, "is_authenticated", False):
+        return []
+    getter = getattr(user, "get_accessible_branch_ids", None)
+    if callable(getter):
+        return list(getter())
+    branch_id = getattr(user, "branch_id", None)
+    return [branch_id] if branch_id else []
+
+
+def can_select_branch(user) -> bool:
+    """
+    True when the client may send ``X-Branch-ID`` to pick a branch.
+
+    Superadmins can pick any (or omit for all). Multi-branch staff may pick
+    only among their assigned branches.
+    """
+    if can_override_branch(user):
+        return True
+    if not user or not getattr(user, "is_authenticated", False):
+        return False
+    switcher = getattr(user, "can_switch_branches", None)
+    if callable(switcher):
+        return bool(switcher())
+    return len(get_accessible_branch_ids(user)) > 1
 
 
 def _parse_branch_raw(raw) -> Optional[int]:
@@ -66,12 +93,23 @@ def _extract_override_raw(request) -> Optional[object]:
     return None
 
 
+def _default_branch_id(user, accessible: list[int]) -> Optional[int]:
+    if not accessible:
+        return getattr(user, "branch_id", None) if user else None
+    primary = getattr(user, "branch_id", None)
+    if primary in accessible:
+        return primary
+    return accessible[0]
+
+
 def resolve_request_branch_id(request) -> Optional[int]:
     """
     Effective branch for list/filter/create defaults.
 
-    - Privileged users: header/query override, else ``None`` (all branches).
-    - Everyone else: always ``user.branch_id`` (client override ignored).
+    - Superadmin: header/query override, else ``None`` (all branches).
+    - Multi-branch staff: header/query if in their access list, else primary.
+    - Single-branch staff: their only accessible branch (client override ignored
+      unless it matches that branch).
     """
     user = getattr(request, "user", None) if request is not None else None
 
@@ -81,9 +119,22 @@ def resolve_request_branch_id(request) -> Optional[int]:
             return None
         return _parse_branch_raw(raw)
 
-    if user is not None and getattr(user, "is_authenticated", False):
-        return getattr(user, "branch_id", None)
-    return None
+    if user is None or not getattr(user, "is_authenticated", False):
+        return None
+
+    accessible = get_accessible_branch_ids(user)
+    if len(accessible) > 1:
+        raw = _extract_override_raw(request)
+        if raw is not None:
+            parsed = _parse_branch_raw(raw)
+            if parsed is not None and parsed in accessible:
+                return parsed
+        return _default_branch_id(user, accessible)
+
+    if len(accessible) == 1:
+        return accessible[0]
+
+    return getattr(user, "branch_id", None)
 
 
 def resolve_request_branch(request):
