@@ -1,4 +1,7 @@
+from __future__ import annotations
+
 import json
+from typing import Optional
 from urllib.parse import parse_qs
 
 from channels.db import database_sync_to_async
@@ -31,10 +34,58 @@ def get_user_from_token(token_string: str):
     try:
         access_token = AccessToken(token_string)
         user_id = access_token.get("user_id")
-        return User.objects.select_related("branch").get(id=user_id)
+        return (
+            User.objects.select_related("branch")
+            .prefetch_related("branches")
+            .get(id=user_id)
+        )
     except Exception as e:
         print(f"❌ [WS AUTH ERROR] Invalid token: {e}")
         return AnonymousUser()
+
+
+def _parse_branch_query(query_params) -> Optional[int]:
+    raw = (
+        (query_params.get("branch_id") or [None])[0]
+        or (query_params.get("branch") or [None])[0]
+    )
+    if raw in (None, "", "all", "All", "ALL"):
+        return None
+    try:
+        return int(raw)
+    except (TypeError, ValueError):
+        return None
+
+
+def _resolve_admin_tracking_branch(user, query_params) -> Optional[int]:
+    """
+    Superadmin: optional query branch (omit / all => company-wide).
+    Multi-branch staff: query branch if allowed, else primary/default.
+    Everyone else: locked to primary branch.
+    """
+    from common.branch_scope import (
+        can_override_branch,
+        can_select_branch,
+        get_accessible_branch_ids,
+    )
+
+    query_branch = _parse_branch_query(query_params)
+
+    if can_override_branch(user):
+        return query_branch
+
+    accessible = get_accessible_branch_ids(user)
+    if can_select_branch(user) and len(accessible) > 1:
+        if query_branch is not None and query_branch in accessible:
+            return query_branch
+        primary = getattr(user, "branch_id", None)
+        if primary in accessible:
+            return primary
+        return accessible[0] if accessible else None
+
+    if accessible:
+        return accessible[0]
+    return getattr(user, "branch_id", None)
 
 
 class RiderLocationConsumer(AsyncJsonWebsocketConsumer):
@@ -233,10 +284,25 @@ class RiderLocationConsumer(AsyncJsonWebsocketConsumer):
 
 class AdminTrackingConsumer(AsyncJsonWebsocketConsumer):
     """
-    WebSocket consumer for Admins to view the real-time location stream
-    of active delivery riders for their assigned branch.
-    URL: ws://<domain>/ws/tracking/admin/?token=<jwt_access_token>
+    WebSocket consumer for staff to view real-time rider locations.
+
+    URL: ws://<domain>/ws/tracking/admin/?token=<jwt>&branch_id=<id|all>
+
+    - superadmin with no / all branch: all riders
+    - superadmin (or multi-branch) with branch_id: that branch's riders
+    - single-branch staff: locked to their branch
     """
+
+    ALLOWED_ROLES = frozenset(
+        {
+            "superadmin",
+            "admin",
+            "reception",
+            "staff",
+            "accountant",
+            "customer_service",
+        }
+    )
 
     async def connect(self):
         query_string = self.scope.get("query_string", b"").decode("utf-8")
@@ -255,45 +321,43 @@ class AdminTrackingConsumer(AsyncJsonWebsocketConsumer):
             user = self.scope.get("user", AnonymousUser())
 
         role = getattr(user, "role", "N/A")
+        is_superuser = bool(getattr(user, "is_superuser", False))
         print(
             f"👤 [WS ADMIN AUTH CHECK] User: '{getattr(user, 'username', 'Anonymous')}' (ID: {getattr(user, 'id', 'N/A')}), Role: '{role}'"
         )
 
-        if not user or user.is_anonymous or role not in ["admin", "reception"]:
+        if (
+            not user
+            or user.is_anonymous
+            or (role not in self.ALLOWED_ROLES and not is_superuser)
+        ):
             print(f"⛔ [WS ADMIN REJECTED] Unauthorized user: {user} (Role: {role})")
             await self.close(code=4401)
             return
 
         self.user = user
-        self.branch_id = getattr(user, "branch_id", None)
-        if not self.branch_id:
-            branch_param = (
-                query_params.get("branch_id", [None])[0]
-                or query_params.get("branch", [None])[0]
-            )
-            if branch_param:
-                try:
-                    self.branch_id = int(branch_param)
-                except (ValueError, TypeError):
-                    self.branch_id = None
+        self.branch_id = await database_sync_to_async(_resolve_admin_tracking_branch)(
+            user, query_params
+        )
 
         self.group_name = "admin_rider_tracking"
 
         await self.channel_layer.group_add(self.group_name, self.channel_name)
         await self.accept()
 
+        scope_label = self.branch_id if self.branch_id is not None else "ALL"
         print(
-            f"✅ [WS ADMIN ACCEPTED] Admin: {self.user.username} (ID: {self.user.id}, Role: {role}, Branch ID: {self.branch_id})"
+            f"✅ [WS ADMIN ACCEPTED] Admin: {self.user.username} (ID: {self.user.id}, Role: {role}, Branch: {scope_label})"
         )
 
-        # Send initial snapshot of online riders for this branch
+        # Send initial snapshot of riders for this branch scope
         initial_riders_data = await self._get_initial_riders_data()
         initial_resp = {
             "event": "initial_rider_locations",
             "data": initial_riders_data,
         }
         print(
-            f"📤 [WS ADMIN INITIAL SNAPSHOT SENT] Count: {len(initial_riders_data)} riders for branch {self.branch_id}:\n{json.dumps(initial_resp, indent=2)}"
+            f"📤 [WS ADMIN INITIAL SNAPSHOT SENT] Count: {len(initial_riders_data)} riders for branch {scope_label}:\n{json.dumps(initial_resp, indent=2)}"
         )
         await self.send_json(initial_resp)
 
@@ -306,28 +370,33 @@ class AdminTrackingConsumer(AsyncJsonWebsocketConsumer):
 
     @database_sync_to_async
     def _get_initial_riders_data(self):
-        branch_id = getattr(self.user, "branch_id", None)
-        if branch_id is None and hasattr(self, "branch_id"):
-            branch_id = self.branch_id
+        branch_id = getattr(self, "branch_id", None)
         queryset = get_active_riders_locations_qs(branch_id=branch_id)
         serializer = AdminRiderTrackingSerializer(queryset, many=True)
         data = serializer.data
         rider_list = [f"{r.get('username')} (ID:{r.get('rider_id')})" for r in data]
         print(
-            f"🔍 [WS ADMIN SNAPSHOT QUERY] Found {len(data)} rider(s) for branch {branch_id} with role='rider': {rider_list}"
+            f"🔍 [WS ADMIN SNAPSHOT QUERY] Found {len(data)} rider(s) for branch {branch_id}: {rider_list}"
         )
         return data
+
+    def _rider_in_scope(self, data: dict) -> bool:
+        """``branch_id is None`` means company-wide — accept every rider update."""
+        if self.branch_id is None:
+            return True
+        rider_branch_id = data.get("branch_id")
+        if rider_branch_id is None:
+            return False
+        return str(rider_branch_id) == str(self.branch_id)
 
     async def rider_location_updated(self, event):
         """
         Handler for real-time rider location updates broadcast from service.
-        Only forwards updates for riders belonging to the admin's branch.
+        Forwards updates for riders in the current branch scope (or all).
         """
         data = event.get("data", {})
-        if self.branch_id is not None:
-            rider_branch_id = data.get("branch_id")
-            if rider_branch_id is None or str(rider_branch_id) != str(self.branch_id):
-                return
+        if not self._rider_in_scope(data):
+            return
 
         payload = {
             "event": "rider_location_updated",
@@ -339,13 +408,11 @@ class AdminTrackingConsumer(AsyncJsonWebsocketConsumer):
     async def rider_status_changed(self, event):
         """
         Handler for real-time rider online/offline status changes.
-        Only forwards status changes for riders belonging to the admin's branch.
+        Forwards status changes for riders in the current branch scope (or all).
         """
         data = event.get("data", {})
-        if self.branch_id is not None:
-            rider_branch_id = data.get("branch_id")
-            if rider_branch_id is None or str(rider_branch_id) != str(self.branch_id):
-                return
+        if not self._rider_in_scope(data):
+            return
 
         payload = {
             "event": "rider_status_changed",
