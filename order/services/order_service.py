@@ -828,7 +828,9 @@ class OrderService:
     def assign_rider(cls, barcode_number=None, order_number=None, rider=None):
         """
         Assigns a rider to an order identified by either `barcode_number` or `order_number`.
-        Updates order status to OUT_FOR_DELIVERY if currently PENDING, CONFIRMED, or PREPARING.
+        When a rider is assigned and the order is still in a pre-delivery status
+        (PENDING / CONFIRMED / PREPARING / READY_FOR_PICKUP), moves it to OUT_FOR_DELIVERY
+        so riders can self-claim from the confirmed/ready pool.
         """
         order = None
         if barcode_number:
@@ -843,7 +845,19 @@ class OrderService:
             raise ValueError("Either barcode_number or order_number must be provided.")
 
         order.assigned_to_rider = rider
-        order.save(update_fields=["assigned_to_rider", "updated_at"])
+        update_fields = ["assigned_to_rider", "updated_at"]
+
+        # Self-claim / assign from the rider pickup pool starts delivery.
+        # Do not skip PREPARING — kitchen may still be cooking.
+        claim_statuses = {
+            Order.OrderStatus.CONFIRMED,
+            Order.OrderStatus.READY_FOR_PICKUP,
+        }
+        if rider is not None and order.status in claim_statuses:
+            order.status = Order.OrderStatus.OUT_FOR_DELIVERY
+            update_fields.append("status")
+
+        order.save(update_fields=update_fields)
 
         # Trigger notification creation and WebSocket push
         notification_title = (

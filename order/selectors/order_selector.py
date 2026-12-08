@@ -150,18 +150,24 @@ def get_orders_for_user_queryset(
 
     # ── Rider-specific scoping ────────────────────────────────────────────────
     if user_role == "rider":
-        is_ready_for_pickup = False
-        if status_filter:
-            cleaned_status = str(status_filter).strip().upper()
-            is_ready_for_pickup = cleaned_status == Order.OrderStatus.READY_FOR_PICKUP
+        # Pool statuses riders can claim (self-assign) from their branch.
+        pickup_pool_statuses = {
+            Order.OrderStatus.READY_FOR_PICKUP,
+            Order.OrderStatus.CONFIRMED,
+        }
+        cleaned_status = (
+            str(status_filter).strip().upper() if status_filter else None
+        )
+        rider_branch = effective_branch_id or user_branch_id
 
-        if is_ready_for_pickup:
-            if user_branch_id:
-                return base_queryset.filter(
-                    branch_id=user_branch_id,
-                    status=Order.OrderStatus.READY_FOR_PICKUP,
-                )
-            return base_queryset.filter(status=Order.OrderStatus.READY_FOR_PICKUP)
+        if cleaned_status in pickup_pool_statuses:
+            qs = base_queryset.filter(status=cleaned_status)
+            if rider_branch:
+                qs = qs.filter(branch_id=rider_branch)
+            # Available to claim, or already assigned to this rider.
+            return qs.filter(
+                Q(assigned_to_rider__isnull=True) | Q(assigned_to_rider=user)
+            )
 
         return base_queryset.filter(assigned_to_rider=user)
 
