@@ -43,7 +43,7 @@ class VendorService:
             if field in data:
                 setattr(instance, field, data[field])
 
-        if "branch" in data and data["branch"] is not None:
+        if "branch" in data:
             instance.branch = data["branch"]
 
         instance.save()

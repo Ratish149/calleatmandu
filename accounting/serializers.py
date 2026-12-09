@@ -29,14 +29,18 @@ def _normalize_branch_input(data):
     return data_copy
 
 
-def _validate_branch_access(request, branch):
+def _validate_branch_access(request, branch, instance=None):
     """Ensure non-superadmin users can only assign branches they have access to."""
-    if branch is None:
-        return branch
     user = getattr(request, "user", None) if request else None
     if user is None or not getattr(user, "is_authenticated", False):
         return branch
     if can_override_branch(user):
+        return branch
+    if branch is None:
+        if instance is not None and getattr(instance, "branch_id", None) is not None:
+            raise serializers.ValidationError(
+                "You do not have permission to unassign this branch."
+            )
         return branch
     accessible = get_accessible_branch_ids(user)
     if branch.pk not in accessible:
@@ -57,7 +61,7 @@ class CashExpenditureSerializer(serializers.ModelSerializer):
       - available_balance: cash_amount + online_amount (or -delivery_charge for standalone delivery-only entries).
     """
 
-    branch_name = serializers.CharField(source="branch.name", read_only=True)
+    branch_name = serializers.SerializerMethodField()
     created_by_username = serializers.CharField(
         source="created_by.username", read_only=True
     )
@@ -119,6 +123,9 @@ class CashExpenditureSerializer(serializers.ModelSerializer):
             "updated_at",
         ]
 
+    def get_branch_name(self, obj):
+        return obj.branch.name if obj.branch else None
+
     def to_internal_value(self, data):
         data_copy = _normalize_branch_input(data)
         if "credit_note" in data_copy and "credit_notes" not in data_copy:
@@ -126,7 +133,9 @@ class CashExpenditureSerializer(serializers.ModelSerializer):
         return super().to_internal_value(data_copy)
 
     def validate_branch(self, value):
-        return _validate_branch_access(self.context.get("request"), value)
+        return _validate_branch_access(
+            self.context.get("request"), value, instance=self.instance
+        )
 
     def validate(self, attrs):
         cash_amount = float(
@@ -402,7 +411,7 @@ class VendorSerializer(serializers.ModelSerializer):
     Includes computed financial summary fields (read-only).
     """
 
-    branch_name = serializers.CharField(source="branch.name", read_only=True)
+    branch_name = serializers.SerializerMethodField()
     total_billed = serializers.FloatField(
         source="total_amount_to_be_paid", read_only=True
     )
@@ -434,11 +443,16 @@ class VendorSerializer(serializers.ModelSerializer):
             "updated_at",
         ]
 
+    def get_branch_name(self, obj):
+        return obj.branch.name if obj.branch else None
+
     def to_internal_value(self, data):
         return super().to_internal_value(_normalize_branch_input(data))
 
     def validate_branch(self, value):
-        return _validate_branch_access(self.context.get("request"), value)
+        return _validate_branch_access(
+            self.context.get("request"), value, instance=self.instance
+        )
 
     def validate_name(self, value):
         if not value or not str(value).strip():

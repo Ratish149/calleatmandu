@@ -177,7 +177,7 @@ class CashExpenditureService:
             if field in data:
                 setattr(instance, field, data[field])
 
-        if "branch" in data and data["branch"] is not None:
+        if "branch" in data:
             instance.branch = data["branch"]
 
         instance.cash_amount = cash_amount
@@ -220,7 +220,7 @@ class CashExpenditureService:
                         if "date" in data:
                             credit_entry.date = instance.date
                             update_fields.append("date")
-                        if "branch" in data and data["branch"] is not None:
+                        if "branch" in data:
                             credit_entry.branch = instance.branch
                             update_fields.append("branch")
                         credit_entry.save(update_fields=update_fields)
