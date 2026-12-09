@@ -204,9 +204,11 @@ class VendorTransaction(BaseModel):
 
 class CashExpenditure(BaseModel):
     """
-    Model to record cash amount, online amount, and delivery charge
-    for a given date so that available balance can be calculated:
-    available_balance = cash_amount + online_amount - delivery_charge.
+    Model to record post-shift cash in hand, online received, credit given,
+    and delivery charge paid for a given date:
+    - total_sales = cash_amount + online_amount + credit_amount + delivery_charge
+    - available_balance = cash_amount + online_amount (or -delivery_charge for
+      standalone delivery-only entries where cash_amount == 0 and online_amount == 0).
     """
 
     cash_amount = models.FloatField(
@@ -224,7 +226,7 @@ class CashExpenditure(BaseModel):
         db_index=True,
         help_text=(
             "Amount given on credit (not yet collected). "
-            "Total sales = cash + online + credit - delivery_charge."
+            "Total sales = cash + online + credit + delivery_charge."
         ),
     )
     delivery_charge = models.FloatField(
@@ -287,27 +289,30 @@ class CashExpenditure(BaseModel):
     def available_balance(self) -> float:
         """
         Calculates available (collected) balance — credit is excluded
-        because it has not been collected yet:
-        cash_amount + online_amount - delivery_charge
+        because it has not been collected yet.
+
+        In the post-shift flow, cash_amount and online_amount are entered net of
+        delivery_charge, so delivery_charge is only subtracted when recording a
+        standalone delivery expense (cash_amount == 0 and online_amount == 0).
         """
-        return round(
-            float(self.cash_amount or 0.0)
-            + float(self.online_amount or 0.0)
-            - float(self.delivery_charge or 0.0),
-            2,
-        )
+        cash = float(self.cash_amount or 0.0)
+        online = float(self.online_amount or 0.0)
+        delivery = float(self.delivery_charge or 0.0)
+        if cash == 0.0 and online == 0.0 and delivery > 0.0:
+            return round(-delivery, 2)
+        return round(cash + online, 2)
 
     @property
     def total_sales(self) -> float:
         """
-        Total sales amount for the entry including credit (uncollected):
-        cash_amount + online_amount + credit_amount - delivery_charge
+        Total sales amount for the entry:
+        cash_amount + online_amount + credit_amount + delivery_charge
         """
         return round(
             float(self.cash_amount or 0.0)
             + float(self.online_amount or 0.0)
             + float(self.credit_amount or 0.0)
-            - float(self.delivery_charge or 0.0),
+            + float(self.delivery_charge or 0.0),
             2,
         )
 

@@ -21,11 +21,11 @@ class CashExpenditureSerializer(serializers.ModelSerializer):
     """
     Serializer for recording, updating, and viewing Cash & Expenditure records.
     Fields:
-      - cash_amount: physical cash received.
-      - online_amount: online/digital payment received.
-      - delivery_charge: delivery expense/charge.
+      - cash_amount: physical cash left in hand after shift.
+      - online_amount: online/digital payment received after shift.
+      - delivery_charge: delivery expense/charge paid.
       - date: date of entry.
-      - available_balance: cash_amount + online_amount - delivery_charge.
+      - available_balance: cash_amount + online_amount (or -delivery_charge for standalone delivery-only entries).
     """
 
     branch_name = serializers.CharField(source="branch.name", read_only=True)
@@ -210,7 +210,7 @@ class CashBalanceSummarySerializer(serializers.Serializer):
         help_text="Sum of online/bank vendor payments.",
     )
     total_available_balance = serializers.FloatField(
-        help_text="Net available balance (total_cash_available_amount + total_online_available_amount - total_delivery_charge)."
+        help_text="Net available balance (total_cash_available_amount + total_online_available_amount - standalone_delivery_charge)."
     )
     available_balance = serializers.FloatField(
         help_text="Alias for total_available_balance."

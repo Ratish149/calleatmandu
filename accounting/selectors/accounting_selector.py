@@ -26,6 +26,10 @@ def _aggregate_balance_slice(
         base_cash_amount=Coalesce(Sum("cash_amount"), 0.0),
         total_credit_amount=Coalesce(Sum("credit_amount"), 0.0),
         total_delivery_charge=Coalesce(Sum("delivery_charge"), 0.0),
+        standalone_delivery_charge=Coalesce(
+            Sum("delivery_charge", filter=Q(cash_amount=0.0, online_amount=0.0)),
+            0.0,
+        ),
         total_entries=Count("id"),
     )
     online_agg = online_qs.aggregate(
@@ -108,12 +112,15 @@ def _aggregate_balance_slice(
         base_online + settled_online - total_vendor_online_paid, 2
     )
     total_delivery_charge = round(float(cash_agg["total_delivery_charge"] or 0.0), 2)
+    standalone_delivery_charge = round(
+        float(cash_agg["standalone_delivery_charge"] or 0.0), 2
+    )
     total_credit_amount = round(float(cash_agg["total_credit_amount"] or 0.0), 2)
 
     available_balance = round(
         total_cash_available_amount
         + total_online_available_amount
-        - total_delivery_charge,
+        - standalone_delivery_charge,
         2,
     )
 
@@ -385,6 +392,10 @@ def _aggregate_branch_cash_flow(
         total_cash_in=Coalesce(Sum("cash_amount"), 0.0),
         total_online_in=Coalesce(Sum("online_amount"), 0.0),
         total_delivery_charge=Coalesce(Sum("delivery_charge"), 0.0),
+        standalone_delivery_charge=Coalesce(
+            Sum("delivery_charge", filter=Q(cash_amount=0.0, online_amount=0.0)),
+            0.0,
+        ),
         total_cash_flow_credit=Coalesce(Sum("credit_amount"), 0.0),
     )
 
@@ -392,8 +403,11 @@ def _aggregate_branch_cash_flow(
     total_online_in = round(float(agg["total_online_in"] or 0.0), 2)
     total_gross_collected = round(total_cash_in + total_online_in, 2)
     total_delivery_charge = round(float(agg["total_delivery_charge"] or 0.0), 2)
+    standalone_delivery_charge = round(
+        float(agg["standalone_delivery_charge"] or 0.0), 2
+    )
     total_cash_flow_credit = round(float(agg["total_cash_flow_credit"] or 0.0), 2)
-    net_cash_flow = round(total_gross_collected - total_delivery_charge, 2)
+    net_cash_flow = round(total_gross_collected - standalone_delivery_charge, 2)
 
     return {
         "total_entries": agg["total_entries"],
@@ -401,6 +415,7 @@ def _aggregate_branch_cash_flow(
         "total_online_in": total_online_in,
         "total_gross_collected": total_gross_collected,
         "total_delivery_charge": total_delivery_charge,
+        "standalone_delivery_charge": standalone_delivery_charge,
         "total_cash_flow_credit": total_cash_flow_credit,
         "net_cash_flow": net_cash_flow,
     }
@@ -620,10 +635,8 @@ def get_branch_actual_balance(
         + credits["total_credit_settled"],
         2,
     )
-    total_outflows = round(
-        vendors["total_paid"] + cash_flow["total_delivery_charge"],
-        2,
-    )
+    standalone_delivery_charge = cash_flow["standalone_delivery_charge"]
+    total_outflows = round(vendors["total_paid"] + standalone_delivery_charge, 2)
 
     cash_available_before_delivery = round(
         cash_flow["total_cash_in"] + credits["settled_cash"] - vendors["cash_paid"],
@@ -647,7 +660,7 @@ def get_branch_actual_balance(
     formula_breakdown = (
         f"(Cash {cash_flow['total_cash_in']} + Online {cash_flow['total_online_in']} "
         f"+ Credit Settled {credits['total_credit_settled']}) "
-        f"- (Vendor Paid {vendors['total_paid']} + Delivery {cash_flow['total_delivery_charge']}) "
+        f"- (Vendor Paid {vendors['total_paid']} + Standalone Delivery {standalone_delivery_charge}) "
         f"= {actual_available_balance}"
     )
 
@@ -658,9 +671,7 @@ def get_branch_actual_balance(
         end_date=end_date,
     )
     existing_branch_slice_balance = round(
-        existing_summary["total_cash_available_amount"]
-        + existing_summary["total_online_available_amount"]
-        - existing_summary["total_delivery_charge"],
+        existing_summary["available_balance"],
         2,
     )
     existing_company_balance = round(existing_summary["available_balance"], 2)
@@ -723,15 +734,14 @@ def get_branch_actual_balance(
     ):
         findings.append(
             f"Vendor payments ({vendors['payment_count']} payments totaling Rs. {vendors['total_paid']}) "
-            f"plus delivery charges (Rs. {cash_flow['total_delivery_charge']}) exceed recorded "
+            f"plus standalone delivery charges (Rs. {standalone_delivery_charge}) exceed recorded "
             f"Cash Flow inflows across {cash_flow['total_entries']} entries (Rs. {total_inflows})."
         )
     if actual_available_balance < 0 <= balance_before_delivery_charge:
         findings.append(
-            f"Balance before delivery charges is positive (Rs. {balance_before_delivery_charge}), "
-            f"but subtracting Rs. {cash_flow['total_delivery_charge']} in delivery charges makes it "
-            f"Rs. {actual_available_balance}. Verify delivery charges were not already deducted "
-            "from Cash/Online or recorded under Vendor Payments."
+            f"Balance before standalone delivery charges is positive (Rs. {balance_before_delivery_charge}), "
+            f"but subtracting Rs. {standalone_delivery_charge} in standalone delivery charges makes it "
+            f"Rs. {actual_available_balance}."
         )
     if vendor_branch_mismatch_count > 0:
         findings.append(
