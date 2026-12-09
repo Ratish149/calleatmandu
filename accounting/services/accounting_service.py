@@ -142,6 +142,7 @@ class CashExpenditureService:
             "available_balance": instance.available_balance,
             "date": str(instance.date),
             "notes": instance.notes,
+            "branch": str(instance.branch) if instance.branch else None,
         }
 
         cash_amount = float(data.get("cash_amount", instance.cash_amount) or 0.0)
@@ -176,6 +177,9 @@ class CashExpenditureService:
             if field in data:
                 setattr(instance, field, data[field])
 
+        if "branch" in data and data["branch"] is not None:
+            instance.branch = data["branch"]
+
         instance.cash_amount = cash_amount
         instance.online_amount = online_amount
         instance.credit_amount = credit_amount
@@ -190,7 +194,14 @@ class CashExpenditureService:
         )
         if any(
             f in data
-            for f in ["credit_amount", "credit_owner", "credit_notes", "credit_note", "date"]
+            for f in [
+                "credit_amount",
+                "credit_owner",
+                "credit_notes",
+                "credit_note",
+                "date",
+                "branch",
+            ]
         ):
             try:
                 credit_entry = instance.credit_entry
@@ -209,6 +220,9 @@ class CashExpenditureService:
                         if "date" in data:
                             credit_entry.date = instance.date
                             update_fields.append("date")
+                        if "branch" in data and data["branch"] is not None:
+                            credit_entry.branch = instance.branch
+                            update_fields.append("branch")
                         credit_entry.save(update_fields=update_fields)
                     else:
                         # credit removed — delete the pending entry
@@ -239,6 +253,7 @@ class CashExpenditureService:
             "available_balance": instance.available_balance,
             "date": str(instance.date),
             "notes": instance.notes,
+            "branch": str(instance.branch) if instance.branch else None,
         }
 
         field_changes = {

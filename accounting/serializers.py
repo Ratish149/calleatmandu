@@ -1,4 +1,3 @@
-from common.branch_scope import resolve_request_branch
 from django.utils import timezone
 from rest_framework import serializers
 
@@ -15,6 +14,36 @@ from accounting.services.accounting_service import (
 )
 from accounting.services.credit_owner_service import CreditOwnerService
 from accounting.services.vendor_service import VendorService, VendorTransactionService
+from common.branch_scope import (
+    can_override_branch,
+    get_accessible_branch_ids,
+    resolve_request_branch,
+)
+
+
+def _normalize_branch_input(data):
+    """Map branch_id -> branch when branch is omitted or blank."""
+    data_copy = data.copy() if hasattr(data, "copy") else dict(data)
+    if not data_copy.get("branch") and data_copy.get("branch_id"):
+        data_copy["branch"] = data_copy["branch_id"]
+    return data_copy
+
+
+def _validate_branch_access(request, branch):
+    """Ensure non-superadmin users can only assign branches they have access to."""
+    if branch is None:
+        return branch
+    user = getattr(request, "user", None) if request else None
+    if user is None or not getattr(user, "is_authenticated", False):
+        return branch
+    if can_override_branch(user):
+        return branch
+    accessible = get_accessible_branch_ids(user)
+    if branch.pk not in accessible:
+        raise serializers.ValidationError(
+            "You do not have permission to assign this branch."
+        )
+    return branch
 
 
 class CashExpenditureSerializer(serializers.ModelSerializer):
@@ -83,7 +112,6 @@ class CashExpenditureSerializer(serializers.ModelSerializer):
             "available_balance",
             "total_sales",
             "net_amount",
-            "branch",
             "branch_name",
             "created_by",
             "created_by_username",
@@ -92,10 +120,13 @@ class CashExpenditureSerializer(serializers.ModelSerializer):
         ]
 
     def to_internal_value(self, data):
-        data_copy = data.copy() if hasattr(data, "copy") else dict(data)
+        data_copy = _normalize_branch_input(data)
         if "credit_note" in data_copy and "credit_notes" not in data_copy:
             data_copy["credit_notes"] = data_copy["credit_note"]
         return super().to_internal_value(data_copy)
+
+    def validate_branch(self, value):
+        return _validate_branch_access(self.context.get("request"), value)
 
     def validate(self, attrs):
         cash_amount = float(
@@ -234,7 +265,9 @@ class BranchActualBalanceQuerySerializer(serializers.Serializer):
     """Validates optional query parameters for the branch actual balance audit endpoint."""
 
     branch = serializers.IntegerField(required=False, allow_null=True, min_value=1)
-    branch_name = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+    branch_name = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True
+    )
     start_date = serializers.DateField(required=False, allow_null=True)
     end_date = serializers.DateField(required=False, allow_null=True)
 
@@ -393,7 +426,6 @@ class VendorSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = [
             "id",
-            "branch",
             "branch_name",
             "total_billed",
             "total_paid",
@@ -401,6 +433,12 @@ class VendorSerializer(serializers.ModelSerializer):
             "created_at",
             "updated_at",
         ]
+
+    def to_internal_value(self, data):
+        return super().to_internal_value(_normalize_branch_input(data))
+
+    def validate_branch(self, value):
+        return _validate_branch_access(self.context.get("request"), value)
 
     def validate_name(self, value):
         if not value or not str(value).strip():

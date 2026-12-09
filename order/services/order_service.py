@@ -1,5 +1,6 @@
 from django.db import transaction
 
+from account.models import Branch
 from notification.services.notification_service import NotificationService
 from offer.models import Offer, OfferRedemption, PromoCode
 from offer.services.offer_service import OfferService
@@ -7,7 +8,6 @@ from order.models import ActivityLog, Order, OrderItem, OrderItemExtra
 from order.services.activity_log_service import ActivityLogService
 from order.services.branch_service import BranchAssignmentService
 from order.services.order_websocket_service import OrderWebSocketService
-from account.models import Branch
 from product.models import Product, ProductExtra
 from product.price_utils import get_product_price_for_branch
 from product.stock_utils import deduct_branch_stock, restore_branch_stock
@@ -86,9 +86,7 @@ class OrderService:
             return
 
         if not branch_id:
-            raise ValueError(
-                "Cannot deduct stock: no branch assigned for this order."
-            )
+            raise ValueError("Cannot deduct stock: no branch assigned for this order.")
 
         for p_id, req_qty in product_req.items():
             deduct_branch_stock(
@@ -109,10 +107,9 @@ class OrderService:
         if getattr(order, "_stock_restored", False):
             return
 
-        items = (
-            order.items.select_related("product__category", "product__sub_category")
-            .all()
-        )
+        items = order.items.select_related(
+            "product__category", "product__sub_category"
+        ).all()
         if not items:
             return
 
@@ -146,10 +143,9 @@ class OrderService:
         if getattr(order, "_stock_deducted", False):
             return
 
-        items = (
-            order.items.select_related("product__category", "product__sub_category")
-            .all()
-        )
+        items = order.items.select_related(
+            "product__category", "product__sub_category"
+        ).all()
         if not items:
             return
 
@@ -713,7 +709,9 @@ class OrderService:
             is_paid=order_data.get("is_paid", False),
             only_save=only_save,
             # Draft (only_save=True) orders remain PENDING; confirmed orders become CONFIRMED
-            status=Order.OrderStatus.PENDING if only_save else Order.OrderStatus.CONFIRMED,
+            status=Order.OrderStatus.PENDING
+            if only_save
+            else Order.OrderStatus.CONFIRMED,
         )
         order._skip_signal_create = True
         order._skip_activity_log = True
@@ -1103,9 +1101,7 @@ class OrderService:
             key = (item["product_id"], item["extra_ids"])
             product = products_map[item["product_id"]]
             qty = item["quantity"]
-            unit_price = float(
-                get_product_price_for_branch(product, order_branch_id)
-            )
+            unit_price = float(get_product_price_for_branch(product, order_branch_id))
             extras_price_per_unit = sum(
                 float(extras_map[eid].additional_price)
                 for eid in item["extra_ids"]
@@ -1140,9 +1136,7 @@ class OrderService:
                                 product_name=product.name,
                             )
                         elif qty_diff < 0:
-                            restore_branch_stock(
-                                product.id, branch_id, abs(qty_diff)
-                            )
+                            restore_branch_stock(product.id, branch_id, abs(qty_diff))
 
                     matched_item.quantity = qty
                     matched_item.unit_price = unit_price

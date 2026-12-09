@@ -36,12 +36,21 @@ class VendorService:
         instance: Vendor,
         data: Dict[str, Any],
     ) -> Vendor:
-        """Updates an existing Vendor."""
+        """Updates an existing Vendor and keeps its transactions' branch aligned."""
+        old_branch_id = instance.branch_id
         updatable_fields = ["name", "phone_number", "address"]
         for field in updatable_fields:
             if field in data:
                 setattr(instance, field, data[field])
+
+        if "branch" in data and data["branch"] is not None:
+            instance.branch = data["branch"]
+
         instance.save()
+
+        if instance.branch_id != old_branch_id:
+            instance.transactions.update(branch_id=instance.branch_id)
+
         return instance
 
 

@@ -1,4 +1,6 @@
-from typing import Any, Dict
+import datetime
+import textwrap
+from typing import Any, Dict, List, Tuple
 
 # Standard ESC/POS Control Byte Constants
 ESC = b"\x1b"
@@ -46,6 +48,48 @@ def _clean_text(s: str) -> str:
     return "".join(c for c in s if ord(c) < 128).strip()
 
 
+def _clean_field(val: Any) -> str:
+    """Normalizes optional string fields and filters out null-like placeholders."""
+    if val is None:
+        return ""
+    text = _clean_text(str(val))
+    if text.lower() in ("none", "null", "n/a"):
+        return ""
+    return text
+
+
+def _resolve_bill_config(order: Dict[str, Any]) -> Tuple[str, str]:
+    """Extracts (bill_title, bill_footer) with 'CallEatMandu' fallback when unconfigured."""
+    bill_config = order.get("bill_print_config") or {}
+    bill_title = _clean_text(str(bill_config.get("bill_title") or "")).strip()
+    bill_footer = _clean_text(str(bill_config.get("bill_footer") or "")).strip()
+    return (bill_title if bill_title else "CallEatMandu", bill_footer)
+
+
+def _wrap_prefixed_lines(prefix: str, text: str, width: int) -> List[str]:
+    """Wraps text with a leading label and aligns continuation lines under the text."""
+    avail = max(8, width - len(prefix))
+    lines = textwrap.wrap(text, width=avail) or [text]
+    indent = " " * len(prefix)
+    result = [f"{prefix}{lines[0]}\n"]
+    for cont in lines[1:]:
+        result.append(f"{indent}{cont}\n")
+    return result
+
+
+def _format_bill_date(created_at: str) -> str:
+    """Formats ISO datetime string into '09 Dec 2026, 03:08 am'."""
+    if not created_at:
+        return ""
+    try:
+        dt = datetime.datetime.fromisoformat(created_at.replace("Z", "+00:00"))
+        if dt.tzinfo is not None:
+            dt = dt.astimezone()
+        return f"{dt.strftime('%d %b %Y, %I:%M ')}{dt.strftime('%p').lower()}"
+    except Exception:
+        return created_at.replace("T", " ")[:16]
+
+
 def _two_cols(left: str, right: str, width: int) -> str:
     """Formats two text columns justified left and right to fill line width."""
     left = str(left)
@@ -77,8 +121,6 @@ def format_kot(order: Dict[str, Any], width_mm: int = 80) -> bytes:
     KOT focuses strictly on kitchen requirements: Order #, Order Type, Item Qty, and Notes.
     Omits payment / pricing details.
     """
-    import datetime
-
     width = _get_columns(width_mm)
     buf = bytearray()
 
@@ -132,10 +174,8 @@ def format_kot(order: Dict[str, Any], width_mm: int = 80) -> bytes:
     buf.extend(ALIGN_CENTER)
     buf.extend(_line_sep(width, "-"))
 
-    # App name / bill title from config (falls back to "Call Eat Mandu")
-    bill_config = order.get("bill_print_config") or {}
-    bill_title = _clean_text(str(bill_config.get("bill_title") or "")).strip()
-    header_text = bill_title if bill_title else "Call Eat Mandu"
+    # App name / bill title from config (falls back to "CallEatMandu")
+    header_text, _ = _resolve_bill_config(order)
     buf.extend(BOLD_ON + header_text.encode("latin1", "replace") + b"\n" + BOLD_OFF)
 
     # Kitchen ticket title — reduced from TXT_TITLE to double height (cleaner, not stretched)
@@ -237,24 +277,23 @@ def format_kot(order: Dict[str, Any], width_mm: int = 80) -> bytes:
 def format_bill(order: Dict[str, Any], width_mm: int = 80) -> bytes:
     """
     Formats a Customer Bill / Receipt as raw ESC/POS printer bytes.
-    Matches receipt design from image: centered branch header, order metadata,
-    items table with add-on extras, subtotal/total, CODE128 barcode, and footer.
+    Layout: centered title/branch/address, order number & date, customer details,
+    item list ('{qty}x {name}' + 'Rs {amount}'), financial summary, CODE128 barcode,
+    and configurable footer (defaulting to CallEatMandu when unconfigured).
     """
-    import datetime
-
     width = _get_columns(width_mm)
     buf = bytearray()
 
     # ── Extract fields ────────────────────────────────────────────
-    branch_name = (
-        str(
-            order.get("branch_name")
-            or (order.get("branch") or {}).get("name", "")
-            or order.get("restaurant_name", "")
-            or "RESTAURANT"
-        )
-        .strip()
-        .upper()
+    branch_obj = order.get("branch") if isinstance(order.get("branch"), dict) else {}
+    branch_name = _clean_field(
+        order.get("branch_name")
+        or branch_obj.get("name")
+        or order.get("restaurant_name")
+    )
+    branch_address = (
+        _clean_field(order.get("branch_address") or branch_obj.get("address"))
+        or "Kathmandu, Nepal"
     )
 
     order_num = str(order.get("order_number", "N/A")).lstrip("#")
@@ -263,77 +302,110 @@ def format_bill(order: Dict[str, Any], width_mm: int = 80) -> bytes:
         clean_digits = "".join(filter(str.isdigit, order_num))
         barcode_num = clean_digits if clean_digits else order_num
 
-    order_type = str(order.get("order_type", "DELIVERY")).upper()
     created_at = str(order.get("created_at", ""))
-    special_note = str(order.get("special_note") or order.get("notes") or "").strip()
+    special_note = _clean_field(order.get("special_note") or order.get("notes"))
+
+    customer = order.get("customer") if isinstance(order.get("customer"), dict) else {}
+    cust_name = _clean_field(customer.get("name") or order.get("customer_name"))
+    cust_phone = _clean_field(customer.get("phone") or order.get("phone_number"))
+    cust_address = _clean_field(
+        customer.get("address")
+        or order.get("delivery_location")
+        or order.get("address")
+    )
 
     subtotal = order.get("subtotal", "0")
     delivery_fee = order.get("delivery_fee", "0")
     discount = order.get("discount_amount") or order.get("discount", "0")
     total = order.get("total_amount") or order.get("total", "0")
 
-    # ── Format date: e.g. "28 Sept 2026, 13:15" ──────────────────
-    date_str = ""
-    if created_at:
-        try:
-            dt = datetime.datetime.fromisoformat(created_at.replace("Z", "+00:00"))
-            month = dt.strftime("%b")
-            if month == "Sep":
-                month = "Sept"
-            date_str = f"{dt.day} {month} {dt.year}, {dt.strftime('%H:%M')}"
-        except Exception:
-            date_str = created_at.replace("T", " ")[:16]
+    date_str = _format_bill_date(created_at)
+    header_text, bill_footer = _resolve_bill_config(order)
 
     # ── Initialize printer ────────────────────────────────────────
     buf.extend(INIT)
 
-    # ── Header: Bill title from config or "Call Eat Mandu" ──────────
-    bill_config = order.get("bill_print_config") or {}
-    bill_title = _clean_text(str(bill_config.get("bill_title") or "")).strip()
-    bill_footer = _clean_text(str(bill_config.get("bill_footer") or "")).strip()
-    header_text = bill_title if bill_title else "Call Eat Mandu"
-
+    # ── Header: Title, Branch, Location ───────────────────────────
     buf.extend(ALIGN_CENTER)
+    title_style = TXT_TITLE if len(header_text) <= (width // 2) else TXT_DOUBLE_HEIGHT
     buf.extend(
-        BOLD_ON + header_text.encode("latin1", "replace") + b"\n" + BOLD_OFF
+        BOLD_ON
+        + title_style
+        + header_text.encode("latin1", "replace")
+        + b"\n"
+        + TXT_NORMAL
+        + BOLD_OFF
     )
-    buf.extend(BOLD_ON + branch_name.encode("latin1", "replace") + b"\n\n" + BOLD_OFF)
+    if branch_name:
+        branch_style = (
+            TXT_TITLE if len(branch_name) <= (width // 2) else TXT_DOUBLE_HEIGHT
+        )
+        buf.extend(
+            BOLD_ON
+            + branch_style
+            + branch_name.encode("latin1", "replace")
+            + b"\n"
+            + TXT_NORMAL
+            + BOLD_OFF
+        )
+    buf.extend(f"{branch_address}\n".encode("latin1", "replace"))
+    buf.extend(_line_sep(width, "-"))
 
     # ── Order meta ────────────────────────────────────────────────
     buf.extend(ALIGN_LEFT)
-    buf.extend(f"Order: #{order_num}\n".encode("latin1", "replace"))
-    buf.extend(f"Type: {order_type}\n".encode("latin1", "replace"))
+    buf.extend(
+        b"Order: "
+        + BOLD_ON
+        + TXT_DOUBLE_HEIGHT
+        + f"#{order_num}\n".encode("latin1", "replace")
+        + TXT_NORMAL
+        + BOLD_OFF
+    )
     if date_str:
         buf.extend(f"Date: {date_str}\n".encode("latin1", "replace"))
     buf.extend(_line_sep(width, "-"))
 
-    # ── Items table header ────────────────────────────────────────
-    if width <= 32:
-        header_right = "QtyTotal"
-    else:
-        header_right = "Qty   Total"
+    # ── Customer Details ──────────────────────────────────────────
+    if cust_name or cust_phone or cust_address:
+        buf.extend(BOLD_ON + b"CUSTOMER DETAILS\n" + BOLD_OFF)
+        if cust_name:
+            for line in _wrap_prefixed_lines("Name: ", cust_name, width):
+                buf.extend(line.encode("latin1", "replace"))
+        if cust_phone:
+            for line in _wrap_prefixed_lines("Phone: ", cust_phone, width):
+                buf.extend(line.encode("latin1", "replace"))
+        if cust_address:
+            for line in _wrap_prefixed_lines("Address: ", cust_address, width):
+                buf.extend(line.encode("latin1", "replace"))
+        buf.extend(_line_sep(width, "-"))
 
-    buf.extend(BOLD_ON)
-    buf.extend(_two_cols("Item", header_right, width).encode("latin1", "replace"))
-    buf.extend(BOLD_OFF)
-    buf.extend(_line_sep(width, "-"))
-
-    # ── Item lines ────────────────────────────────────────────────
+    # ── Items Section ─────────────────────────────────────────────
     items = order.get("items", [])
+    buf.extend(
+        BOLD_ON + f"ITEMS ({len(items)})\n".encode("latin1", "replace") + BOLD_OFF
+    )
+
     for item in items:
         name = _clean_text(str(item.get("product_name") or item.get("name", "Item")))
-        qty = str(item.get("quantity", 1))
+        qty = item.get("quantity", 1)
         item_total = (
             item.get("subtotal") or item.get("total") or item.get("unit_price", 0)
         )
-        amt_str = _fmt_amount(item_total)
+        price_col = f"Rs {_fmt_amount(item_total)}"
 
-        if width <= 32:
-            right_col = f"{qty}Rs {amt_str}"
-        else:
-            right_col = f"{qty}   Rs {amt_str}"
+        prefix = f"{qty}x "
+        max_left = max(8, width - len(price_col) - 2)
+        name_width = max(8, max_left - len(prefix))
+        wrapped_name = textwrap.wrap(name, width=name_width) or [name]
 
-        buf.extend(_two_cols(name, right_col, width).encode("latin1", "replace"))
+        buf.extend(
+            _two_cols(f"{prefix}{wrapped_name[0]}", price_col, width).encode(
+                "latin1", "replace"
+            )
+        )
+        indent = " " * len(prefix)
+        for cont in wrapped_name[1:]:
+            buf.extend(f"{indent}{cont}\n".encode("latin1", "replace"))
 
         # Extras (add-ons)
         extras = item.get("selected_extras", [])
@@ -342,22 +414,24 @@ def format_bill(order: Dict[str, Any], width_mm: int = 80) -> bytes:
             extra_price = extra.get("additional_price", 0)
             if extra_name:
                 price_val = _fmt_amount(extra_price)
-                if extra_price and float(str(extra_price).replace(",", "")) > 0:
-                    price_str = f"+Rs {price_val}"
+                try:
+                    extra_num = float(str(extra_price).replace(",", ""))
+                except Exception:
+                    extra_num = 0.0
+                if extra_num > 0:
                     buf.extend(
-                        _two_cols(f"+ {extra_name}", price_str, width).encode(
-                            "latin1", "replace"
-                        )
+                        _two_cols(
+                            f"{indent}+ {extra_name}", f"+Rs {price_val}", width
+                        ).encode("latin1", "replace")
                     )
                 else:
-                    buf.extend(f"+ {extra_name}\n".encode("latin1", "replace"))
+                    buf.extend(f"{indent}+ {extra_name}\n".encode("latin1", "replace"))
 
         # Item-level note
-        item_note = _clean_text(
-            str(item.get("notes") or item.get("special_note") or "")
-        )
+        item_note = _clean_field(item.get("notes") or item.get("special_note"))
         if item_note:
-            buf.extend(f"  * {item_note}\n".encode("latin1", "replace"))
+            for line in _wrap_prefixed_lines(f"{indent}* ", item_note, width):
+                buf.extend(line.encode("latin1", "replace"))
 
     buf.extend(_line_sep(width, "-"))
 
@@ -393,18 +467,24 @@ def format_bill(order: Dict[str, Any], width_mm: int = 80) -> bytes:
     # ── Special note ──────────────────────────────────────────────
     if special_note:
         buf.extend(BOLD_ON + b"Note:\n" + BOLD_OFF)
-        buf.extend(f"  {special_note}\n".encode("latin1", "replace"))
+        for line in _wrap_prefixed_lines("  ", special_note, width):
+            buf.extend(line.encode("latin1", "replace"))
 
-    buf.extend(_line_sep(width, "-"))
+    buf.extend(_line_sep(width, "_"))
 
     # ── TOTAL ─────────────────────────────────────────────────────
+    total_str = f"Rs {_fmt_amount(total)}"
     buf.extend(BOLD_ON)
-    buf.extend(
-        _two_cols("TOTAL", f"Rs {_fmt_amount(total)}", width).encode(
-            "latin1", "replace"
+    if len("TOTAL") + len(total_str) + 1 <= (width // 2):
+        buf.extend(TXT_TITLE)
+        buf.extend(
+            _two_cols("TOTAL", total_str, width // 2).encode("latin1", "replace")
         )
-    )
-    buf.extend(BOLD_OFF)
+    else:
+        buf.extend(TXT_DOUBLE_HEIGHT)
+        buf.extend(_two_cols("TOTAL", total_str, width).encode("latin1", "replace"))
+    buf.extend(TXT_NORMAL + BOLD_OFF)
+    buf.extend(_line_sep(width, "-"))
 
     # ── Barcode ───────────────────────────────────────────────────
     if barcode_num:
@@ -428,8 +508,14 @@ def format_bill(order: Dict[str, Any], width_mm: int = 80) -> bytes:
     # ── Footer ────────────────────────────────────────────────────
     buf.extend(ALIGN_CENTER)
     if bill_footer:
-        buf.extend(bill_footer.encode("latin1", "replace") + b"\n")
-    buf.extend(BOLD_ON + b"THANK YOU FOR ORDERING\n" + BOLD_OFF)
+        for raw_line in bill_footer.splitlines():
+            for wrapped_line in textwrap.wrap(raw_line, width=width) or [""]:
+                buf.extend((wrapped_line + "\n").encode("latin1", "replace"))
+    else:
+        buf.extend(b"Thank you for ordering from\n")
+        footer_brand = f"{header_text} {branch_name}!" if branch_name else f"{header_text}!"
+        for wrapped_line in textwrap.wrap(footer_brand, width=width) or [footer_brand]:
+            buf.extend((wrapped_line + "\n").encode("latin1", "replace"))
 
     buf.extend(FEED_3)
     buf.extend(CUT_PAPER)

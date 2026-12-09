@@ -90,22 +90,92 @@ class TestPrintAgent(unittest.TestCase):
         # Verify customer payment/delivery fees are omitted from KOT
         self.assertNotIn("550", text)
 
-    def test_bill_formatting(self):
-        bill_bytes = format_bill(SAMPLE_ORDER, width_mm=80)
+    def test_bill_formatting_default_config(self):
+        order = {
+            "order_number": "ORD_349239",
+            "barcode_number": "227735537756",
+            "branch_name": "Sankhamul",
+            "branch": {"name": "Sankhamul", "address": "Kathmandu, Nepal"},
+            "created_at": "2026-12-09T03:08:00",
+            "customer_name": "@sanjay_o.o",
+            "phone_number": "@sanjay_o.o",
+            "delivery_location": "khusibun",
+            "items": [
+                {"product_name": "Chicken Wrap", "quantity": 1, "subtotal": "299.00"},
+                {"product_name": "Chicken Chilly Wrap", "quantity": 1, "subtotal": "340.00"},
+                {"product_name": "French Fries", "quantity": 1, "subtotal": "250.00"},
+            ],
+            "subtotal": "889.00",
+            "delivery_fee": "200.00",
+            "total_amount": "1089.00",
+        }
+        bill_bytes = format_bill(order, width_mm=80)
         self.assertIsInstance(bill_bytes, bytes)
+        self.assertIn(ESC + b"@", bill_bytes)
+        self.assertIn(GS + b"VA\x03", bill_bytes)
 
         text = bill_bytes.decode("latin1", errors="ignore")
-        self.assertIn("ABC RESTAURANT", text)
-        self.assertIn("ORD-1025", text)
-        self.assertIn("Chicken Momo", text)
-        self.assertIn("300", text)
-        self.assertIn("Chowmein", text)
-        self.assertIn("200", text)
+        self.assertIn("CallEatMandu", text)
+        self.assertIn("Sankhamul", text)
+        self.assertIn("Kathmandu, Nepal", text)
+        self.assertIn("Order: ", text)
+        self.assertIn("#ORD_349239", text)
+        self.assertIn("Date: 09 Dec 2026, 03:08 am", text)
+        self.assertIn("CUSTOMER DETAILS", text)
+        self.assertIn("Name: @sanjay_o.o", text)
+        self.assertIn("Phone: @sanjay_o.o", text)
+        self.assertIn("Address: khusibun", text)
+        self.assertIn("ITEMS (3)", text)
+        self.assertIn("1x Chicken Wrap", text)
+        self.assertIn("Rs 299", text)
+        self.assertIn("1x Chicken Chilly Wrap", text)
+        self.assertIn("Rs 340", text)
+        self.assertIn("1x French Fries", text)
+        self.assertIn("Rs 250", text)
         self.assertIn("Subtotal", text)
+        self.assertIn("Rs 889", text)
+        self.assertIn("Delivery Fee", text)
+        self.assertIn("Rs 200", text)
         self.assertIn("TOTAL", text)
-        self.assertIn("550", text)
-        self.assertIn("THANK YOU", text)
-        self.assertIn("calleatmandu.com", text)
+        self.assertIn("Rs 1089", text)
+        self.assertIn("227735537756", text)
+        self.assertIn("Thank you for ordering from", text)
+        self.assertIn("CallEatMandu Sankhamul!", text)
+
+    def test_bill_formatting_custom_bill_config(self):
+        order = {
+            **SAMPLE_ORDER,
+            "bill_print_config": {
+                "bill_title": "Juneli Bites",
+                "bill_footer": "Thank you for visiting Juneli Bites!",
+            },
+        }
+        bill_bytes = format_bill(order, width_mm=80)
+        text = bill_bytes.decode("latin1", errors="ignore")
+        self.assertIn("Juneli Bites", text)
+        self.assertIn("Thank you for visiting Juneli Bites!", text)
+        self.assertNotIn("CallEatMandu", text)
+
+    def test_bill_formatting_wraps_long_item_name(self):
+        order = {
+            "order_number": "ORD_349239",
+            "branch_name": "Sankhamul",
+            "items": [
+                {
+                    "product_name": "Special Crispy Chicken Chilly Wrap",
+                    "quantity": 1,
+                    "subtotal": "340",
+                },
+            ],
+            "subtotal": "340",
+            "total_amount": "340",
+        }
+        # 58mm paper (32 columns) forces wrapping of long item name
+        bill_bytes = format_bill(order, width_mm=58)
+        text = bill_bytes.decode("latin1", errors="ignore")
+        self.assertIn("1x Special Crispy", text)
+        self.assertIn("   Chicken Chilly Wrap", text)
+        self.assertIn("Rs 340", text)
 
     def test_format_test(self):
         test_bytes = format_test(branch_id=15, printer_name="XP-80C", width_mm=80)

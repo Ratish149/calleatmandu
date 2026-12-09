@@ -279,7 +279,7 @@ class PrinterConsumer(AsyncJsonWebsocketConsumer):
         from stats.models import BillPrintConfig
 
         payload_data = event.get("data", {})
-        order_data = payload_data.get("order", {})
+        order_data = dict(payload_data.get("order") or {})
 
         # Inject bill print config for this branch
         bill_config = {}

@@ -172,17 +172,18 @@ class OrderWebSocketService:
         # 3. Notification group for backwards compatibility
         cls._send_to_channel_layer(cls.ORDER_NOTIFICATIONS_GROUP, payload)
 
-        # 4. Dedicated thermal printer agent: Dispatch KOT (Temporarily commented out)
+        # 4. Dedicated thermal printer agent: Dispatch 2 Customer Bills for website orders (Temporarily commented out)
         # if order.branch_id:
-        #     cls.broadcast_to_printer(
-        #         branch_id=order.branch_id,
-        #         job_id=f"kot_{order.order_number}",
-        #         job_type="KOT",
-        #         order_data=serialized_data,
-        #     )
+        #     for copy_num in (1, 2):
+        #         cls.broadcast_to_printer(
+        #             branch_id=order.branch_id,
+        #             job_id=f"bill_{order.order_number}_{copy_num}",
+        #             job_type="BILL",
+        #             order_data=serialized_data,
+        #         )
 
         logger.info(
-            "WebSocket broadcasted 'order.created' and KOT print job for Order #%s (Branch: %s)",
+            "WebSocket broadcasted 'order.created' for Order #%s (Branch: %s)",
             order.order_number,
             order.branch_id,
         )
