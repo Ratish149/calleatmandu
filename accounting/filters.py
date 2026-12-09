@@ -29,9 +29,9 @@ class CashExpenditureFilter(django_filters.FilterSet):
         lookup_expr="lte",
         help_text="Filter transactions up to date (YYYY-MM-DD).",
     )
-    branch = django_filters.NumberFilter(
-        field_name="branch_id",
-        help_text="Filter transactions by branch ID.",
+    branch = django_filters.CharFilter(
+        method="filter_branch",
+        help_text="Filter transactions by branch ID (or 'all' for superadmin).",
     )
     created_by = django_filters.NumberFilter(
         field_name="created_by_id",
@@ -56,6 +56,17 @@ class CashExpenditureFilter(django_filters.FilterSet):
             "credit_owner",
             "search",
         ]
+
+    def filter_branch(self, queryset, name, value):
+        if self.request is not None:
+            # View already scopes queryset via resolve_request_branch_id(request).
+            return queryset
+        if value in (None, "", "all", "All", "ALL"):
+            return queryset
+        try:
+            return queryset.filter(branch_id=int(value))
+        except (TypeError, ValueError):
+            return queryset
 
     def filter_search(self, queryset, name, value):
         if not value:

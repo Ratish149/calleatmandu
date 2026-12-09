@@ -1,3 +1,4 @@
+from django.db.models import Q
 from django_filters.rest_framework import DjangoFilterBackend
 from rest_framework import status
 from rest_framework.filters import OrderingFilter, SearchFilter
@@ -139,19 +140,19 @@ class CashBalanceSummaryAPIView(GenericAPIView):
     """
     Dedicated API view to retrieve comprehensive cash flow balance summary:
 
-    Branch-wise (authenticated user's branch):
-    - total_cash_amount / total_cash_available_amount
-    - total_online_amount / total_online_available_amount
-    - total_delivery_charge / total_credit_amount
-    - total_vendor_paid_amount / total_vendor_cash_paid / total_vendor_online_paid
-
-    All branches combined:
-    - available_balance / total_available_balance
+    - When a branch is resolved (branch user, multi-branch selection, or superadmin
+      selecting a specific branch via X-Branch-ID / ?branch=):
+      all metrics (available_balance, total_cash_amount, total_cash_available_amount,
+      total_online_amount, total_online_available_amount, total_credit_amount,
+      total_delivery_charge, total_vendor_paid_amount, total_vendor_cash_paid,
+      total_vendor_online_paid) are scoped strictly to that branch.
+    - When no branch is resolved (superadmin viewing all branches or user without
+      an assigned branch): all metrics reflect the overall company-wide totals.
 
     Filters:
     - start_date (YYYY-MM-DD)
     - end_date (YYYY-MM-DD)
-    - branch (Branch ID) — applies to branch-wise fields only; available_balance stays company-wide.
+    - branch (Branch ID, superadmin / multi-branch override)
     """
 
     permission_classes = [IsStaffOrOperationalRole]
@@ -283,9 +284,12 @@ class VendorTransactionListCreateAPIView(ListCreateAPIView):
             "vendor", "branch", "created_by"
         ).all()
         branch_id = resolve_request_branch_id(self.request)
-        # Scope by vendor.branch so totals match vendor list (includes null tx.branch).
+        # Scope by vendor.branch with transaction.branch fallback when vendor.branch is null.
         if branch_id:
-            queryset = queryset.filter(vendor__branch_id=branch_id)
+            queryset = queryset.filter(
+                Q(vendor__branch_id=branch_id)
+                | Q(vendor__branch__isnull=True, branch_id=branch_id)
+            )
         return queryset
 
     def list(self, request, *args, **kwargs):
@@ -323,7 +327,10 @@ class VendorTransactionRetrieveUpdateDestroyAPIView(RetrieveUpdateDestroyAPIView
         ).all()
         branch_id = resolve_request_branch_id(self.request)
         if branch_id:
-            queryset = queryset.filter(vendor__branch_id=branch_id)
+            queryset = queryset.filter(
+                Q(vendor__branch_id=branch_id)
+                | Q(vendor__branch__isnull=True, branch_id=branch_id)
+            )
         return queryset
 
 
@@ -357,7 +364,10 @@ class VendorTransactionSummaryAPIView(GenericAPIView):
         queryset = VendorTransaction.objects.all()
         branch_id = resolve_request_branch_id(self.request)
         if branch_id:
-            queryset = queryset.filter(vendor__branch_id=branch_id)
+            queryset = queryset.filter(
+                Q(vendor__branch_id=branch_id)
+                | Q(vendor__branch__isnull=True, branch_id=branch_id)
+            )
         return queryset
 
     def get(self, request, *args, **kwargs):
@@ -529,7 +539,10 @@ class CreditEntryListAPIView(ListCreateAPIView):
         ).all()
         branch_id = resolve_request_branch_id(self.request)
         if branch_id:
-            queryset = queryset.filter(branch_id=branch_id)
+            queryset = queryset.filter(
+                Q(branch_id=branch_id)
+                | Q(branch__isnull=True, cash_entry__branch_id=branch_id)
+            )
         return queryset
 
 
@@ -549,7 +562,10 @@ class CreditEntryRetrieveUpdateDestroyAPIView(RetrieveUpdateDestroyAPIView):
         ).all()
         branch_id = resolve_request_branch_id(self.request)
         if branch_id:
-            queryset = queryset.filter(branch_id=branch_id)
+            queryset = queryset.filter(
+                Q(branch_id=branch_id)
+                | Q(branch__isnull=True, cash_entry__branch_id=branch_id)
+            )
         return queryset
 
 
@@ -579,7 +595,10 @@ class CreditSettleAPIView(GenericAPIView):
         queryset = CreditEntry.objects.select_related("settlement").all()
         branch_id = resolve_request_branch_id(self.request)
         if branch_id:
-            queryset = queryset.filter(branch_id=branch_id)
+            queryset = queryset.filter(
+                Q(branch_id=branch_id)
+                | Q(branch__isnull=True, cash_entry__branch_id=branch_id)
+            )
         return queryset.get(pk=self.kwargs["pk"])
 
     def post(self, request, *args, **kwargs):
