@@ -1,4 +1,5 @@
 from accounting.selectors.accounting_selector import (
+    get_branch_actual_balance,
     get_cash_balance_summary,
     get_credit_stats,
 )
@@ -11,6 +12,7 @@ from accounting.selectors.vendor_selector import (
 )
 
 __all__ = [
+    "get_branch_actual_balance",
     "get_cash_balance_summary",
     "get_credit_stats",
     "get_credit_owner_summary_report",

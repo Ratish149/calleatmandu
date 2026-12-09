@@ -24,6 +24,7 @@ from accounting.models import (
     VendorTransaction,
 )
 from accounting.selectors import (
+    get_branch_actual_balance,
     get_cash_balance_summary,
     get_credit_owner_summary_report,
     get_credit_stats,
@@ -31,6 +32,8 @@ from accounting.selectors import (
     get_vendor_transaction_summary,
 )
 from accounting.serializers import (
+    BranchActualBalanceQuerySerializer,
+    BranchActualBalanceResponseSerializer,
     CashBalanceSummarySerializer,
     CashExpenditureSerializer,
     CreditEntrySerializer,
@@ -175,6 +178,41 @@ class CashBalanceSummaryAPIView(GenericAPIView):
             end_date=request.query_params.get("end_date"),
         )
         serializer = self.get_serializer(summary)
+        return Response(serializer.data, status=status.HTTP_200_OK)
+
+
+class BranchActualBalanceAPIView(GenericAPIView):
+    """
+    GET endpoint to audit and calculate the actual balance of a branch
+    (defaults to Sankhamul branch) across all Cash Flow, Credit Entries/Settlements
+    (including standalone credits), and Vendor Transactions.
+
+    Query params (all optional):
+      - branch      (int): Target branch ID (defaults to Sankhamul branch if omitted).
+      - branch_name (str): Branch name/slug keyword (defaults to Sankhamul).
+      - start_date  (YYYY-MM-DD): Optional start date filter.
+      - end_date    (YYYY-MM-DD): Optional end date filter.
+    """
+
+    permission_classes = [IsStaffOrOperationalRole]
+    serializer_class = BranchActualBalanceResponseSerializer
+
+    def get(self, request, *args, **kwargs):
+        query_serializer = BranchActualBalanceQuerySerializer(data=request.query_params)
+        query_serializer.is_valid(raise_exception=True)
+        params = query_serializer.validated_data
+
+        start_date = params.get("start_date")
+        end_date = params.get("end_date")
+
+        report = get_branch_actual_balance(
+            user=request.user,
+            branch_id=params.get("branch"),
+            branch_name=params.get("branch_name"),
+            start_date=str(start_date) if start_date else None,
+            end_date=str(end_date) if end_date else None,
+        )
+        serializer = self.get_serializer(report)
         return Response(serializer.data, status=status.HTTP_200_OK)
 
 

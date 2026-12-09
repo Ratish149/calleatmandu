@@ -234,6 +234,102 @@ class CashBalanceSummarySerializer(serializers.Serializer):
     )
 
 
+class BranchActualBalanceQuerySerializer(serializers.Serializer):
+    """Validates optional query parameters for the branch actual balance audit endpoint."""
+
+    branch = serializers.IntegerField(required=False, allow_null=True, min_value=1)
+    branch_name = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+    start_date = serializers.DateField(required=False, allow_null=True)
+    end_date = serializers.DateField(required=False, allow_null=True)
+
+    def validate(self, attrs):
+        start_date = attrs.get("start_date")
+        end_date = attrs.get("end_date")
+        if start_date and end_date and start_date > end_date:
+            raise serializers.ValidationError({
+                "end_date": "end_date cannot be earlier than start_date."
+            })
+        return attrs
+
+
+class BranchInfoSerializer(serializers.Serializer):
+    id = serializers.IntegerField()
+    name = serializers.CharField()
+    slug = serializers.CharField(allow_null=True)
+
+
+class BranchCashFlowAuditSerializer(serializers.Serializer):
+    total_entries = serializers.IntegerField()
+    total_cash_in = serializers.FloatField()
+    total_online_in = serializers.FloatField()
+    total_gross_collected = serializers.FloatField()
+    total_delivery_charge = serializers.FloatField()
+    total_cash_flow_credit = serializers.FloatField()
+    net_cash_flow = serializers.FloatField()
+
+
+class BranchCreditsAuditSerializer(serializers.Serializer):
+    total_entries = serializers.IntegerField()
+    pending_count = serializers.IntegerField()
+    settled_count = serializers.IntegerField()
+    settlement_count = serializers.IntegerField()
+    total_credit_given = serializers.FloatField()
+    linked_credit_given = serializers.FloatField()
+    standalone_credit_given = serializers.FloatField()
+    settled_cash = serializers.FloatField()
+    settled_online = serializers.FloatField()
+    total_credit_settled = serializers.FloatField()
+    total_credit_outstanding = serializers.FloatField()
+
+
+class BranchVendorsAuditSerializer(serializers.Serializer):
+    total_entries = serializers.IntegerField()
+    bill_count = serializers.IntegerField()
+    payment_count = serializers.IntegerField()
+    total_billed = serializers.FloatField()
+    total_paid = serializers.FloatField()
+    cash_paid = serializers.FloatField()
+    online_paid = serializers.FloatField()
+    other_paid = serializers.FloatField()
+    effective_online_paid = serializers.FloatField()
+    total_remaining_due = serializers.FloatField()
+
+
+class BranchBalanceSummarySerializer(serializers.Serializer):
+    total_inflows = serializers.FloatField()
+    total_outflows = serializers.FloatField()
+    cash_available_before_delivery = serializers.FloatField()
+    online_available_before_delivery = serializers.FloatField()
+    balance_before_delivery_charge = serializers.FloatField()
+    actual_available_balance = serializers.FloatField()
+    balance_with_pending_credits = serializers.FloatField()
+    net_position_after_vendor_dues = serializers.FloatField()
+    formula_breakdown = serializers.CharField()
+
+
+class BranchBalanceDiagnosticsSerializer(serializers.Serializer):
+    existing_summary_branch_balance = serializers.FloatField()
+    existing_summary_company_available_balance = serializers.FloatField()
+    difference_vs_branch_summary = serializers.FloatField()
+    difference_vs_company_summary = serializers.FloatField()
+    standalone_credit_settlements_missed_in_summary = serializers.FloatField()
+    vendor_branch_mismatch_count = serializers.IntegerField()
+    findings = serializers.ListField(child=serializers.CharField())
+
+
+class BranchActualBalanceResponseSerializer(serializers.Serializer):
+    """Full audit response reconciling Cash Flow, Credits, and Vendors for a branch."""
+
+    branch = BranchInfoSerializer()
+    start_date = serializers.CharField(allow_null=True, required=False)
+    end_date = serializers.CharField(allow_null=True, required=False)
+    cash_flow = BranchCashFlowAuditSerializer()
+    credits = BranchCreditsAuditSerializer()
+    vendors = BranchVendorsAuditSerializer()
+    balance = BranchBalanceSummarySerializer()
+    diagnostics = BranchBalanceDiagnosticsSerializer()
+
+
 class CreditStatsSerializer(serializers.Serializer):
     """
     Serializer for the dedicated credit statistics endpoint.

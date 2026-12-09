@@ -1,6 +1,7 @@
 from django.urls import path
 
 from accounting.views import (
+    BranchActualBalanceAPIView,
     CashBalanceSummaryAPIView,
     CashExpenditureListCreateAPIView,
     CashExpenditureRetrieveUpdateDestroyAPIView,
@@ -35,6 +36,11 @@ urlpatterns = [
         "accounting/balance/",
         CashBalanceSummaryAPIView.as_view(),
         name="accounting-balance-summary",
+    ),
+    path(
+        "accounting/branch-balance/",
+        BranchActualBalanceAPIView.as_view(),
+        name="accounting-branch-actual-balance",
     ),
     # --- Credit Entries ---
     path(
