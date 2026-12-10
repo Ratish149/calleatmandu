@@ -1,19 +1,27 @@
 import logging
+from typing import Optional
 
 from django.http import HttpResponse
 from django.utils.timezone import now
 from django_filters import rest_framework as django_filters
 from rest_framework import generics, status
+from rest_framework.filters import SearchFilter
 from rest_framework.pagination import PageNumberPagination
-from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from common.branch_scope import _parse_branch_raw, resolve_request_branch_id
+from common.permissions import IsStaffOrOperationalRole
 from order.models import Order
 
-from .filters import NPSTransactionFilterSet
-from .models import NPSConfig, NPSTransaction
-from .selectors import get_nps_config
+from .filters import NPSConfigFilterSet, NPSTransactionFilterSet
+from .models import NPSTransaction
+from .selectors import (
+    get_nps_config,
+    get_nps_configs_queryset,
+    get_nps_transactions_queryset,
+)
 from .serializers import (
     NPSConfigSerializer,
     NPSInitiatePaymentSerializer,
@@ -64,6 +72,54 @@ def _update_order_on_success(order, merchant_txn_id):
         )
 
 
+def _resolve_public_branch_id(
+    request, order=None, data: Optional[dict] = None
+) -> Optional[int]:
+    """
+    Resolve branch_id for public/staff NPS endpoints:
+    1. Linked order's branch_id
+    2. Explicit branch / branch_id in request body
+    3. Explicit branch / branch_id query param or X-Branch-ID header
+    4. Authenticated user's resolved branch scope
+    """
+    if order is not None and getattr(order, "branch_id", None):
+        return order.branch_id
+
+    if isinstance(data, dict):
+        for key in ("branch", "branch_id"):
+            parsed = _parse_branch_raw(data.get(key))
+            if parsed is not None:
+                return parsed
+
+    if request is not None:
+        headers = getattr(request, "headers", None)
+        if headers is not None:
+            parsed = _parse_branch_raw(headers.get("X-Branch-ID"))
+            if parsed is not None:
+                return parsed
+
+        query_params = getattr(request, "query_params", None)
+        if query_params is not None:
+            for key in ("branch", "branch_id"):
+                parsed = _parse_branch_raw(query_params.get(key))
+                if parsed is not None:
+                    return parsed
+
+    return resolve_request_branch_id(request)
+
+
+def _resolve_order_by_identifier(order_identifier) -> Optional[Order]:
+    if not order_identifier:
+        return None
+    order_str = str(order_identifier).strip()
+    if not order_str:
+        return None
+    order_obj = Order.objects.filter(order_number=order_str).first()
+    if not order_obj and order_str.isdigit():
+        order_obj = Order.objects.filter(id=int(order_str)).first()
+    return order_obj
+
+
 class CustomPagination(PageNumberPagination):
     page_size = 10
     page_size_query_param = "page_size"
@@ -71,22 +127,32 @@ class CustomPagination(PageNumberPagination):
 
 
 class NPSConfigListCreateAPIView(generics.ListCreateAPIView):
-    queryset = NPSConfig.objects.all()
     serializer_class = NPSConfigSerializer
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsStaffOrOperationalRole]
+    filter_backends = [django_filters.DjangoFilterBackend, SearchFilter]
+    filterset_class = NPSConfigFilterSet
+    search_fields = ["merchant_name", "merchant_id", "branch__name"]
+
+    def get_queryset(self):
+        branch_id = resolve_request_branch_id(self.request)
+        return get_nps_configs_queryset(self.request.user, branch_id=branch_id)
 
 
 class NPSConfigRetrieveUpdateDestroyAPIView(generics.RetrieveUpdateDestroyAPIView):
-    queryset = NPSConfig.objects.all()
     serializer_class = NPSConfigSerializer
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsStaffOrOperationalRole]
+
+    def get_queryset(self):
+        branch_id = resolve_request_branch_id(self.request)
+        return get_nps_configs_queryset(self.request.user, branch_id=branch_id)
 
 
 class NPSStatusAPIView(APIView):
     permission_classes = [AllowAny]
 
     def get(self, request, *args, **kwargs):
-        config = get_nps_config(raise_exception=False)
+        branch_id = _resolve_public_branch_id(request)
+        config = get_nps_config(branch_id=branch_id, raise_exception=False)
         is_enabled = bool(config and config.is_enabled)
         return Response(
             {
@@ -100,7 +166,8 @@ class NPSInstrumentsAPIView(APIView):
     permission_classes = [AllowAny]
 
     def get(self, request, *args, **kwargs):
-        config = get_nps_config()
+        branch_id = _resolve_public_branch_id(request)
+        config = get_nps_config(branch_id=branch_id)
         try:
             res_data = fetch_payment_instruments(config)
             return Response(res_data, status=status.HTTP_200_OK)
@@ -118,7 +185,8 @@ class NPSServiceChargeAPIView(APIView):
         serializer = NPSServiceChargeQuerySerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
-        config = get_nps_config()
+        branch_id = _resolve_public_branch_id(request, data=serializer.validated_data)
+        config = get_nps_config(branch_id=branch_id)
 
         amount = serializer.validated_data["amount"]
         instrument_code = serializer.validated_data["instrument_code"]
@@ -158,19 +226,17 @@ class NPSInitiatePaymentAPIView(APIView):
 
         order = None
         if order_identifier:
-            order_identifier_str = str(order_identifier).strip()
-            # Try finding by order_number first (e.g. ORD_482931)
-            order = Order.objects.filter(order_number=order_identifier_str).first()
-            # Fall back to finding by PK if digits
-            if not order and order_identifier_str.isdigit():
-                order = Order.objects.filter(id=int(order_identifier_str)).first()
+            order = _resolve_order_by_identifier(order_identifier)
             if not order:
                 return Response(
                     {"detail": f"Order '{order_identifier}' not found."},
                     status=status.HTTP_404_NOT_FOUND,
                 )
 
-        config = get_nps_config()
+        branch_id = _resolve_public_branch_id(
+            request, order=order, data=serializer.validated_data
+        )
+        config = get_nps_config(branch_id=branch_id)
 
         merchant_txn_id = generate_merchant_txn_id()
 
@@ -311,7 +377,32 @@ class NPSWebhookListenerAPIView(APIView):
             )
             return HttpResponse("already received", status=200)
 
-        config = get_nps_config()
+        order_id = request.query_params.get("order_id") or request.query_params.get(
+            "order"
+        )
+        if not order_id and isinstance(body_data, dict):
+            order_id = body_data.get("order_id") or body_data.get("order")
+
+        order_obj = txn.order
+        if not order_obj:
+            order_obj = Order.objects.filter(transaction_id=merchant_txn_id).first()
+            if not order_obj and order_id:
+                order_obj = _resolve_order_by_identifier(order_id)
+            if order_obj:
+                txn.order = order_obj
+                txn.save(update_fields=["order"])
+                print(
+                    f"[NPS Webhook Listener] Associated order #{order_obj.id} with transaction '{merchant_txn_id}'.",
+                    flush=True,
+                )
+
+        config = get_nps_config(
+            branch_id=_resolve_public_branch_id(
+                request,
+                order=order_obj,
+                data=body_data if isinstance(body_data, dict) else None,
+            )
+        )
 
         # Server-to-server check status verification
         print(
@@ -355,30 +446,6 @@ class NPSWebhookListenerAPIView(APIView):
                 txn.service_charge = float(data.get("ServiceCharge", 0.0))
             except (ValueError, TypeError):
                 pass
-
-            order_id = request.query_params.get("order_id") or request.query_params.get(
-                "order"
-            )
-            if not order_id and isinstance(body_data, dict):
-                order_id = body_data.get("order_id") or body_data.get("order")
-
-            if not txn.order:
-                order_obj = Order.objects.filter(transaction_id=merchant_txn_id).first()
-                if not order_obj and order_id:
-                    order_id_str = str(order_id).strip()
-                    if order_id_str.isdigit():
-                        order_obj = Order.objects.filter(id=int(order_id_str)).first()
-                    else:
-                        order_obj = Order.objects.filter(
-                            order_number=order_id_str
-                        ).first()
-                if order_obj:
-                    txn.order = order_obj
-                    txn.save(update_fields=["order"])
-                    print(
-                        f"[NPS Webhook Listener] Associated order #{order_obj.id} with transaction '{merchant_txn_id}'.",
-                        flush=True,
-                    )
 
             if str(txn_status).strip().lower() in ["success", "0"]:
                 txn.status = "Success"
@@ -440,7 +507,21 @@ class NPSVerifyTransactionAPIView(APIView):
                 status=status.HTTP_404_NOT_FOUND,
             )
 
-        config = get_nps_config()
+        order_id = request.query_params.get("order_id") or request.query_params.get(
+            "order"
+        )
+        order_obj = txn.order
+        if not order_obj:
+            order_obj = Order.objects.filter(transaction_id=merchant_txn_id).first()
+            if not order_obj and order_id:
+                order_obj = _resolve_order_by_identifier(order_id)
+            if order_obj:
+                txn.order = order_obj
+                txn.save(update_fields=["order"])
+
+        config = get_nps_config(
+            branch_id=_resolve_public_branch_id(request, order=order_obj)
+        )
 
         query_gateway_txn_id = (
             request.query_params.get("gateway_txn_id")
@@ -479,23 +560,6 @@ class NPSVerifyTransactionAPIView(APIView):
             except (ValueError, TypeError):
                 pass
 
-            order_id = request.query_params.get("order_id") or request.query_params.get(
-                "order"
-            )
-            if not txn.order:
-                order_obj = Order.objects.filter(transaction_id=merchant_txn_id).first()
-                if not order_obj and order_id:
-                    order_id_str = str(order_id).strip()
-                    if order_id_str.isdigit():
-                        order_obj = Order.objects.filter(id=int(order_id_str)).first()
-                    else:
-                        order_obj = Order.objects.filter(
-                            order_number=order_id_str
-                        ).first()
-                if order_obj:
-                    txn.order = order_obj
-                    txn.save(update_fields=["order"])
-
             if str(txn_status).strip().lower() in ["success", "0"]:
                 txn.status = "Success"
                 print(
@@ -517,15 +581,21 @@ class NPSVerifyTransactionAPIView(APIView):
 
 
 class NPSTransactionListAPIView(generics.ListAPIView):
-    queryset = NPSTransaction.objects.select_related("order").all()
     serializer_class = NPSTransactionSerializer
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsStaffOrOperationalRole]
     filter_backends = [django_filters.DjangoFilterBackend]
     filterset_class = NPSTransactionFilterSet
     pagination_class = CustomPagination
 
+    def get_queryset(self):
+        branch_id = resolve_request_branch_id(self.request)
+        return get_nps_transactions_queryset(self.request.user, branch_id=branch_id)
+
 
 class NPSTransactionRetrieveAPIView(generics.RetrieveAPIView):
-    queryset = NPSTransaction.objects.select_related("order").all()
     serializer_class = NPSTransactionSerializer
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsStaffOrOperationalRole]
+
+    def get_queryset(self):
+        branch_id = resolve_request_branch_id(self.request)
+        return get_nps_transactions_queryset(self.request.user, branch_id=branch_id)

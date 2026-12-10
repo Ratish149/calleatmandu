@@ -8,13 +8,15 @@ from .models import NPSConfig, NPSTransaction
 class NPSConfigAdmin(ModelAdmin):
     list_display = (
         "merchant_name",
+        "branch",
         "merchant_id",
         "is_sandbox",
         "is_enabled",
         "created_at",
     )
-    list_filter = ("is_sandbox", "is_enabled")
-    search_fields = ("merchant_name", "merchant_id")
+    list_filter = ("branch", "is_sandbox", "is_enabled")
+    search_fields = ("merchant_name", "merchant_id", "branch__name")
+    list_select_related = ("branch",)
 
 
 @admin.register(NPSTransaction)

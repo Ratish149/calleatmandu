@@ -4,22 +4,37 @@ from .constants import TRANSACTION_STATUS_CHOICES
 
 
 class NPSConfig(models.Model):
+    branch = models.OneToOneField(
+        "user_account.Branch",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="nps_config",
+        db_index=True,
+        help_text="Branch associated with this NPS configuration (null for global fallback).",
+    )
     merchant_id = models.CharField(max_length=100)
     merchant_name = models.CharField(max_length=100)
     api_username = models.CharField(max_length=100)
     api_password = models.CharField(max_length=255)
     secret_key = models.CharField(max_length=255)
     is_sandbox = models.BooleanField(default=False)
-    is_enabled = models.BooleanField(default=True)
+    is_enabled = models.BooleanField(default=True, db_index=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
         verbose_name = "NPS Configuration"
         verbose_name_plural = "NPS Configurations"
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["branch", "is_enabled"]),
+        ]
 
     def __str__(self):
-        return f"{self.merchant_name} ({'Sandbox' if self.is_sandbox else 'Live'})"
+        branch_label = self.branch.name if self.branch else "Global"
+        env_label = "Sandbox" if self.is_sandbox else "Live"
+        return f"{self.merchant_name} - {branch_label} ({env_label})"
 
 
 class NPSTransaction(models.Model):

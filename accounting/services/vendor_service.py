@@ -1,5 +1,6 @@
 from typing import Any, Dict, Optional
 
+from django.db import transaction
 from rest_framework.exceptions import ValidationError
 
 from accounting.models import Vendor, VendorTransaction
@@ -52,6 +53,13 @@ class VendorService:
             instance.transactions.update(branch_id=instance.branch_id)
 
         return instance
+
+    @classmethod
+    @transaction.atomic
+    def delete_vendor(cls, instance: Vendor) -> None:
+        """Deletes a Vendor and all of its associated VendorTransaction records."""
+        instance.transactions.all().delete()
+        instance.delete()
 
 
 class VendorTransactionService:

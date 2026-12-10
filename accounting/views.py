@@ -48,6 +48,7 @@ from accounting.serializers import (
 )
 from accounting.services.accounting_service import CreditEntryService
 from accounting.services.credit_owner_service import CreditOwnerService
+from accounting.services.vendor_service import VendorService
 from common.branch_scope import resolve_request_branch_id
 from common.permissions import IsStaffOrOperationalRole
 from common.utils import CustomPagination
@@ -258,6 +259,9 @@ class VendorRetrieveUpdateDestroyAPIView(RetrieveUpdateDestroyAPIView):
         if branch_id:
             queryset = queryset.filter(branch_id=branch_id)
         return queryset
+
+    def perform_destroy(self, instance):
+        VendorService.delete_vendor(instance)
 
 
 class VendorTransactionListCreateAPIView(ListCreateAPIView):
