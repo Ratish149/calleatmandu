@@ -96,9 +96,8 @@ class OrderSMSService:
         delay_seconds = max(0, delay_minutes * 60)
         scheduled_at = timezone.now() + timedelta(seconds=delay_seconds)
         template = (
-            (sms_settings.message_template or "").strip()
-            or SMSSettings.DEFAULT_MESSAGE
-        )
+            sms_settings.message_template or ""
+        ).strip() or SMSSettings.DEFAULT_MESSAGE
         message = cls._render_template(template, order)
         sms_log = SMSLog.objects.create(
             order=order,

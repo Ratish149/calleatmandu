@@ -1,4 +1,5 @@
 from rest_framework import serializers
+from account.models import Branch
 
 from sms_management.models import SMSLog, SMSSettings
 
@@ -106,3 +107,36 @@ class SMSLogSerializer(serializers.ModelSerializer):
             "order_number",
             "branch_name",
         ]
+
+
+class SendOTPSerializer(serializers.Serializer):
+    """Serializer for requesting a 6-digit OTP."""
+
+    phone_number = serializers.CharField(max_length=20)
+    branch = serializers.PrimaryKeyRelatedField(
+        queryset=Branch.objects.all(),
+        required=False,
+        allow_null=True,
+    )
+
+    def validate_phone_number(self, value):
+        cleaned = value.strip()
+        if not cleaned:
+            raise serializers.ValidationError("Phone number is required.")
+        return cleaned
+
+
+class VerifyOTPSerializer(serializers.Serializer):
+    """Serializer for verifying a 6-digit OTP."""
+
+    phone_number = serializers.CharField(max_length=20)
+    otp = serializers.RegexField(
+        regex=r"^\d{6}$",
+        error_messages={"invalid": "OTP must be a 6-digit number."},
+    )
+
+    def validate_phone_number(self, value):
+        cleaned = value.strip()
+        if not cleaned:
+            raise serializers.ValidationError("Phone number is required.")
+        return cleaned

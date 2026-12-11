@@ -85,6 +85,7 @@ NESTSMS_BASE_URL = os.getenv(
     "NESTSMS_BASE_URL", "https://auth.nestsms.com/api/v1/sms"
 ).rstrip("/")
 NESTSMS_SENDER_ID = os.getenv("NESTSMS_SENDER_ID", "")
+NESTSMS_OTP_TEMPLATE_ID = os.getenv("NESTSMS_OTP_TEMPLATE_ID", "")
 NESTSMS_TIMEOUT_SECONDS = int(os.getenv("NESTSMS_TIMEOUT_SECONDS", "30"))
 POST_DELIVERY_SMS_DELAY_MINUTES = int(
     os.getenv("POST_DELIVERY_SMS_DELAY_MINUTES", "30")
@@ -126,7 +127,7 @@ CORS_ALLOWED_ORIGINS = [
     "https://api.decmcluster.org",
     "https://www.api.decmcluster.org",
     "http://192.168.1.96:3000",
-    "https://messaging-purchased-mba-across.trycloudflare.com",
+    "https://notified-venture-resolution-consumption.trycloudflare.com",
     "https://calleatmanduapi.baliyotech.com",
 ]
 CSRF_TRUSTED_ORIGINS = [
@@ -134,7 +135,7 @@ CSRF_TRUSTED_ORIGINS = [
     "https://api.decmcluster.org",
     "https://www.api.decmcluster.org",
     "http://192.168.1.96:3000",
-    "https://messaging-purchased-mba-across.trycloudflare.com",
+    "https://notified-venture-resolution-consumption.trycloudflare.com",
     "https://calleatmanduapi.baliyotech.com",
 ]
 

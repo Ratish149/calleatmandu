@@ -119,6 +119,30 @@ class SMSLog(models.Model):
             models.Index(fields=["branch", "status"]),
             models.Index(fields=["status", "scheduled_at"]),
         ]
+
+
+class PhoneOTP(models.Model):
+    """Stores 6-digit OTPs for phone number verification."""
+
+    phone_number = models.CharField(max_length=20, db_index=True)
+    otp_code = models.CharField(max_length=6)
+    is_verified = models.BooleanField(default=False, db_index=True)
+    attempts = models.PositiveSmallIntegerField(default=0)
+    expires_at = models.DateTimeField(db_index=True)
+    verified_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["phone_number", "is_verified"]),
+            models.Index(fields=["phone_number", "created_at"]),
+        ]
+
+    def __str__(self):
+        status = "Verified" if self.is_verified else "Pending"
+        return f"{self.phone_number} ({status})"
         verbose_name = "SMS Log"
         verbose_name_plural = "SMS Logs"
 

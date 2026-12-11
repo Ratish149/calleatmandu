@@ -1,10 +1,13 @@
 from django.urls import path
 
 from sms_management.views import (
+    ResendOTPAPIView,
+    SendOTPAPIView,
     SMSLogListCreateAPIView,
     SMSLogRetrieveUpdateDestroyAPIView,
     SMSSettingsListCreateAPIView,
     SMSSettingsRetrieveUpdateDestroyAPIView,
+    VerifyOTPAPIView,
 )
 
 app_name = "sms_management"
@@ -26,4 +29,7 @@ urlpatterns = [
         SMSLogRetrieveUpdateDestroyAPIView.as_view(),
         name="sms-log-detail",
     ),
+    path("sms/otp/send/", SendOTPAPIView.as_view(), name="sms-otp-send"),
+    path("sms/otp/resend/", ResendOTPAPIView.as_view(), name="sms-otp-resend"),
+    path("sms/otp/verify/", VerifyOTPAPIView.as_view(), name="sms-otp-verify"),
 ]
