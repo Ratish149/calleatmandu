@@ -141,6 +141,10 @@ CSRF_TRUSTED_ORIGINS = [
     "https://apicalleatmandu.baliyotech.com",
 ]
 
+# TLS is terminated by the reverse proxy; trust X-Forwarded-Proto so
+# absolute media URLs are built as https.
+SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+
 MIDDLEWARE = [
     "corsheaders.middleware.CorsMiddleware",
     "django.middleware.security.SecurityMiddleware",
