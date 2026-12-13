@@ -129,6 +129,7 @@ CORS_ALLOWED_ORIGINS = [
     "http://192.168.1.96:3000",
     "https://notified-venture-resolution-consumption.trycloudflare.com",
     "https://calleatmanduapi.baliyotech.com",
+    "https://apicalleatmandu.baliyotech.com",
 ]
 CSRF_TRUSTED_ORIGINS = [
     "http://localhost:3000",
@@ -137,6 +138,7 @@ CSRF_TRUSTED_ORIGINS = [
     "http://192.168.1.96:3000",
     "https://notified-venture-resolution-consumption.trycloudflare.com",
     "https://calleatmanduapi.baliyotech.com",
+    "https://apicalleatmandu.baliyotech.com",
 ]
 
 MIDDLEWARE = [
