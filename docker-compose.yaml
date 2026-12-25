@@ -1,40 +1,78 @@
 version: "3.9"
 
 services:
+  # REDIS
   redis:
     image: redis:7-alpine
     container_name: calleatmandu_redis
     restart: unless-stopped
-    ports:
-      - "6379:6379"
+
+    environment:
+      REDIS_PASSWORD: "${REDIS_PASSWORD}"
+
+    command:
+      - redis-server
+      - --requirepass
+      - "${REDIS_PASSWORD}"
+
+    volumes:
+      - calleatmandu_redis_data:/data
+
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - 'redis-cli -a "$${REDIS_PASSWORD}" ping 2>/dev/null | grep -q PONG'
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
     networks:
       - coolify
 
+  # DJANGO / DAPHNE
   web:
     build: .
     container_name: calleatmandu_web
-    command: sh -c "python manage.py migrate && daphne -b 0.0.0.0 -p 8000 calleatmandu.asgi:application"
+    restart: unless-stopped
+
+    command: >
+      sh -c "python manage.py migrate &&
+      daphne -b 0.0.0.0 -p 8000 calleatmandu.asgi:application"
+
     environment:
-      CELERY_BROKER_URL: redis://redis:6379/0
-      CELERY_RESULT_BACKEND: redis://redis:6379/0
+      CELERY_BROKER_URL: "redis://:${REDIS_PASSWORD}@redis:6379/0"
+      CELERY_RESULT_BACKEND: "redis://:${REDIS_PASSWORD}@redis:6379/0"
+
     depends_on:
-      - redis
+      redis:
+        condition: service_healthy
+
     volumes:
-      - calleatmandu_media_data:/app/media   # Persist media uploads
+      - calleatmandu_media_data:/app/media
+
     networks:
       - coolify
 
+  # CELERY WORKER
   celery_worker:
     build: .
     container_name: calleatmandu_celery
+    restart: unless-stopped
+
     command: celery -A calleatmandu worker -l info --pool=solo
+
     environment:
-      CELERY_BROKER_URL: redis://redis:6379/0
-      CELERY_RESULT_BACKEND: redis://redis:6379/0
+      CELERY_BROKER_URL: "redis://:${REDIS_PASSWORD}@redis:6379/0"
+      CELERY_RESULT_BACKEND: "redis://:${REDIS_PASSWORD}@redis:6379/0"
+
     depends_on:
-      - redis
+      redis:
+        condition: service_healthy
+
     volumes:
       - calleatmandu_media_data:/app/media
+
     networks:
       - coolify
 
@@ -44,3 +82,7 @@ networks:
 
 volumes:
   calleatmandu_media_data:
+    name: calleatmandu_media_data
+
+  calleatmandu_redis_data:
+    name: calleatmandu_redis_data
