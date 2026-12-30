@@ -127,7 +127,7 @@ class NestSMSService:
         *,
         sender_id: Optional[str] = None,
         sms_type: str = "text",
-        message_type: str = "transactional",
+        message_type: Optional[str] = "transactional",
         template_id: Optional[str] = None,
         variables: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
@@ -145,8 +145,9 @@ class NestSMSService:
         body: Dict[str, Any] = {
             "to": to,
             "type": sms_type,
-            "message_type": message_type,
         }
+        if message_type:
+            body["message_type"] = message_type
         # Only send sender_id when explicitly configured — NestSMS rejects
         # unassigned IDs with SENDER_ID_NOT_ALLOWED.
         if resolved_sender:

@@ -70,6 +70,7 @@ def send_otp(phone_number: str, branch=None) -> PhoneOTP:
         response_payload = NestSMSService().send_sms(
             to=phone_number,
             message=message,
+            message_type="otp",
             template_id=template_id,
             variables=variables,
         )
