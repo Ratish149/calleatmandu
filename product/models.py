@@ -179,6 +179,37 @@ class ProductBranchPrice(BaseModel):
         return f"{self.product.name} @ {branch_name}: {self.price}"
 
 
+class ProductBranchTakeOrder(BaseModel):
+    """
+    Optional per-branch take_order override for a product.
+    If no row exists for a branch, consumers fall back to Product.take_order.
+    """
+
+    product = models.ForeignKey(
+        "Product",
+        on_delete=models.CASCADE,
+        related_name="branch_take_orders",
+    )
+    branch = models.ForeignKey(
+        "user_account.Branch",
+        on_delete=models.CASCADE,
+        related_name="product_take_orders",
+    )
+    take_order = models.BooleanField(default=True)
+
+    class Meta:
+        unique_together = [("product", "branch")]
+        indexes = [
+            models.Index(fields=["branch", "product"]),
+        ]
+        ordering = ["product__name"]
+
+    def __str__(self):
+        branch_name = getattr(self.branch, "name", self.branch_id)
+        state = "Enabled" if self.take_order else "Paused"
+        return f"{self.product.name} @ {branch_name}: {state}"
+
+
 class ProductExtra(BaseModel):
     """
     An optional add-on for a product.

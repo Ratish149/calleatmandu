@@ -8,6 +8,7 @@ from product.models import (
     Product,
     ProductBranchPrice,
     ProductBranchStock,
+    ProductBranchTakeOrder,
     ProductExtra,
     ProductImage,
     Subcategory,
@@ -53,6 +54,12 @@ class ProductBranchPriceInline(TabularInline):
     autocomplete_fields = ["branch"]
 
 
+class ProductBranchTakeOrderInline(TabularInline):
+    model = ProductBranchTakeOrder
+    extra = 0
+    autocomplete_fields = ["branch"]
+
+
 @admin.register(Product)
 class ProductAdmin(ModelAdmin):
     list_display = [
@@ -75,6 +82,7 @@ class ProductAdmin(ModelAdmin):
         ProductImageInline,
         ProductBranchStockInline,
         ProductBranchPriceInline,
+        ProductBranchTakeOrderInline,
     ]
     ordering = ["-created_at"]
 
@@ -92,6 +100,15 @@ class ProductBranchStockAdmin(ModelAdmin):
 class ProductBranchPriceAdmin(ModelAdmin):
     list_display = ["product", "branch", "price", "updated_at"]
     list_filter = ["branch"]
+    search_fields = ["product__name", "branch__name"]
+    autocomplete_fields = ["product", "branch"]
+    ordering = ["product__name", "branch__name"]
+
+
+@admin.register(ProductBranchTakeOrder)
+class ProductBranchTakeOrderAdmin(ModelAdmin):
+    list_display = ["product", "branch", "take_order", "updated_at"]
+    list_filter = ["branch", "take_order"]
     search_fields = ["product__name", "branch__name"]
     autocomplete_fields = ["product", "branch"]
     ordering = ["product__name", "branch__name"]

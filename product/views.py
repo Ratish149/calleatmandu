@@ -42,19 +42,26 @@ from product.serializers import (
 )
 from product.price_utils import annotate_branch_price, resolve_price_branch_id
 from product.stock_utils import annotate_branch_stock, resolve_stock_branch_id
+from product.take_order_utils import (
+    annotate_branch_take_order,
+    resolve_take_order_branch_id,
+)
 
 
 def _annotate_product_branch_fields(qs, request):
     stock_branch_id = resolve_stock_branch_id(request)
     price_branch_id = resolve_price_branch_id(request)
+    take_order_branch_id = resolve_take_order_branch_id(request)
     qs = annotate_branch_stock(qs, stock_branch_id)
-    return annotate_branch_price(qs, price_branch_id)
+    qs = annotate_branch_price(qs, price_branch_id)
+    return annotate_branch_take_order(qs, take_order_branch_id)
 
 
 def _product_serializer_branch_context(request):
     return {
         "stock_branch_id": resolve_stock_branch_id(request),
         "price_branch_id": resolve_price_branch_id(request),
+        "take_order_branch_id": resolve_take_order_branch_id(request),
     }
 
 
@@ -177,7 +184,9 @@ class ProductListCreateAPIView(ListCreateAPIView):
         product = _annotate_product_branch_fields(
             Product.objects
             .select_related("category", "sub_category")
-            .prefetch_related("extras", "images", "branch_prices__branch")
+            .prefetch_related(
+                "extras", "images", "branch_prices__branch", "branch_take_orders__branch"
+            )
             .filter(pk=product.pk),
             request,
         ).first()
@@ -200,7 +209,9 @@ class ProductRetrieveUpdateDestroyAPIView(RetrieveUpdateDestroyAPIView):
         qs = (
             Product.objects
             .select_related("category", "sub_category")
-            .prefetch_related("extras", "images", "branch_prices__branch")
+            .prefetch_related(
+                "extras", "images", "branch_prices__branch", "branch_take_orders__branch"
+            )
         )
         return _annotate_product_branch_fields(qs, self.request)
 
@@ -228,7 +239,9 @@ class ProductRetrieveUpdateDestroyAPIView(RetrieveUpdateDestroyAPIView):
         product = _annotate_product_branch_fields(
             Product.objects
             .select_related("category", "sub_category")
-            .prefetch_related("extras", "images", "branch_prices__branch")
+            .prefetch_related(
+                "extras", "images", "branch_prices__branch", "branch_take_orders__branch"
+            )
             .filter(pk=product.pk),
             request,
         ).first()

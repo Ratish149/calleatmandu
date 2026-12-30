@@ -2,6 +2,11 @@ import json
 
 from rest_framework import serializers
 
+from common.branch_scope import (
+    can_override_branch,
+    resolve_request_branch,
+    resolve_request_branch_id,
+)
 from offer.selectors import calculate_product_offer_price, get_active_offers
 from product.models import (
     Category,
@@ -9,6 +14,7 @@ from product.models import (
     KitchenInventoryLog,
     Product,
     ProductBranchPrice,
+    ProductBranchTakeOrder,
     ProductExtra,
     ProductImage,
     Subcategory,
@@ -23,7 +29,12 @@ from product.stock_utils import (
     resolve_stock_branch_id,
     set_product_branch_stock,
 )
-from common.branch_scope import can_override_branch, resolve_request_branch, resolve_request_branch_id
+from product.take_order_utils import (
+    get_product_take_order_for_branch,
+    resolve_take_order_branch_id,
+    set_product_branch_take_order,
+    sync_product_branch_take_orders,
+)
 
 # ---------------------------------------------------------------------------
 # Category
@@ -126,6 +137,7 @@ class ProductListSerializer(serializers.ModelSerializer):
     base_price = serializers.FloatField(source="price", read_only=True)
     offer_price = serializers.SerializerMethodField()
     stock = serializers.SerializerMethodField()
+    take_order = serializers.SerializerMethodField()
     extras = ProductExtraSerializer(many=True, read_only=True)
 
     class Meta:
@@ -153,8 +165,17 @@ class ProductListSerializer(serializers.ModelSerializer):
             branch_id = resolve_price_branch_id(self.context.get("request"))
         return branch_id
 
+    def _take_order_branch_id(self):
+        branch_id = self.context.get("take_order_branch_id")
+        if branch_id is None:
+            branch_id = resolve_take_order_branch_id(self.context.get("request"))
+        return branch_id
+
     def get_price(self, obj):
         return get_product_price_for_branch(obj, self._price_branch_id())
+
+    def get_take_order(self, obj):
+        return get_product_take_order_for_branch(obj, self._take_order_branch_id())
 
     def get_stock(self, obj):
         if hasattr(obj, "branch_stock"):
@@ -189,6 +210,15 @@ class ProductBranchPriceSerializer(serializers.ModelSerializer):
         fields = ["id", "branch_id", "branch_name", "price"]
 
 
+class ProductBranchTakeOrderSerializer(serializers.ModelSerializer):
+    branch_id = serializers.IntegerField(source="branch.id", read_only=True)
+    branch_name = serializers.CharField(source="branch.name", read_only=True)
+
+    class Meta:
+        model = ProductBranchTakeOrder
+        fields = ["id", "branch_id", "branch_name", "take_order"]
+
+
 class ProductDetailSerializer(serializers.ModelSerializer):
     """Full serializer with nested extras and images."""
 
@@ -201,8 +231,10 @@ class ProductDetailSerializer(serializers.ModelSerializer):
     price = serializers.SerializerMethodField()
     base_price = serializers.FloatField(source="price", read_only=True)
     branch_prices = ProductBranchPriceSerializer(many=True, read_only=True)
+    branch_take_orders = ProductBranchTakeOrderSerializer(many=True, read_only=True)
     offer_price = serializers.SerializerMethodField()
     stock = serializers.SerializerMethodField()
+    take_order = serializers.SerializerMethodField()
 
     class Meta:
         model = Product
@@ -228,6 +260,7 @@ class ProductDetailSerializer(serializers.ModelSerializer):
             "images",
             "stock",
             "take_order",
+            "branch_take_orders",
             "created_at",
             "updated_at",
         ]
@@ -239,8 +272,17 @@ class ProductDetailSerializer(serializers.ModelSerializer):
             branch_id = resolve_price_branch_id(self.context.get("request"))
         return branch_id
 
+    def _take_order_branch_id(self):
+        branch_id = self.context.get("take_order_branch_id")
+        if branch_id is None:
+            branch_id = resolve_take_order_branch_id(self.context.get("request"))
+        return branch_id
+
     def get_price(self, obj):
         return get_product_price_for_branch(obj, self._price_branch_id())
+
+    def get_take_order(self, obj):
+        return get_product_take_order_for_branch(obj, self._take_order_branch_id())
 
     def get_stock(self, obj):
         if hasattr(obj, "branch_stock"):
@@ -297,6 +339,12 @@ class ProductCreateSerializer(serializers.ModelSerializer):
         write_only=True,
         help_text='JSON array, e.g. [{"branch_id":1,"price":450}]',
     )
+    branch_take_orders = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        write_only=True,
+        help_text='JSON array, e.g. [{"branch_id":1,"take_order":false}]',
+    )
 
     class Meta:
         model = Product
@@ -316,6 +364,7 @@ class ProductCreateSerializer(serializers.ModelSerializer):
             "take_order",
             "stock",
             "branch_prices",
+            "branch_take_orders",
         ]
 
     def _resolve_write_branch_id(self):
@@ -371,11 +420,38 @@ class ProductCreateSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError("branch_prices must be a JSON array.")
         return data
 
+    def validate_branch_take_orders(self, value):
+        if value in (None, ""):
+            return None
+        if isinstance(value, list):
+            data = value
+        else:
+            try:
+                data = json.loads(value)
+            except (json.JSONDecodeError, TypeError):
+                raise serializers.ValidationError(
+                    'Invalid JSON. Expected format: [{"branch_id": 1, "take_order": false}]'
+                )
+        if not isinstance(data, list):
+            raise serializers.ValidationError(
+                "branch_take_orders must be a JSON array."
+            )
+        return data
+
     def create(self, validated_data):
         extras_data = validated_data.pop("extras", [])
         images_data = validated_data.pop("images", [])
         stock = validated_data.pop("stock", None)
         branch_prices = validated_data.pop("branch_prices", None)
+        branch_take_orders = validated_data.pop("branch_take_orders", None)
+
+        branch_id = self._resolve_write_branch_id()
+        # Scope take_order to the active branch so disabling it does not affect other branches.
+        branch_take_order_val = (
+            validated_data.pop("take_order")
+            if branch_id and "take_order" in validated_data
+            else None
+        )
 
         product = Product.objects.create(**validated_data)
 
@@ -394,9 +470,11 @@ class ProductCreateSerializer(serializers.ModelSerializer):
                 ProductImage(product=product, image=image) for image in images_data
             ])
 
-        branch_id = self._resolve_write_branch_id()
         if stock is not None and branch_id:
             set_product_branch_stock(product.pk, branch_id, stock)
+
+        if branch_take_order_val is not None and branch_id:
+            set_product_branch_take_order(product.pk, branch_id, branch_take_order_val)
 
         if branch_prices is not None:
             sync_product_branch_prices(
@@ -405,11 +483,23 @@ class ProductCreateSerializer(serializers.ModelSerializer):
                 allowed_branch_ids=self._allowed_branch_ids_for_prices(),
             )
 
+        if branch_take_orders is not None:
+            sync_product_branch_take_orders(
+                product.pk,
+                branch_take_orders,
+                allowed_branch_ids=self._allowed_branch_ids_for_prices(),
+            )
+
         # Re-fetch with all relations for the response
         return (
             Product.objects
             .select_related("category", "sub_category")
-            .prefetch_related("extras", "images", "branch_prices__branch")
+            .prefetch_related(
+                "extras",
+                "images",
+                "branch_prices__branch",
+                "branch_take_orders__branch",
+            )
             .get(pk=product.pk)
         )
 
@@ -418,6 +508,15 @@ class ProductCreateSerializer(serializers.ModelSerializer):
         images_data = validated_data.pop("images", None)
         stock = validated_data.pop("stock", None)
         branch_prices = validated_data.pop("branch_prices", None)
+        branch_take_orders = validated_data.pop("branch_take_orders", None)
+
+        branch_id = self._resolve_write_branch_id()
+        # Scope take_order to the active branch so toggling it only affects that branch.
+        branch_take_order_val = (
+            validated_data.pop("take_order")
+            if branch_id and "take_order" in validated_data
+            else None
+        )
 
         for attr, value in validated_data.items():
             setattr(instance, attr, value)
@@ -439,9 +538,11 @@ class ProductCreateSerializer(serializers.ModelSerializer):
                 ProductImage(product=instance, image=image) for image in images_data
             ])
 
-        branch_id = self._resolve_write_branch_id()
         if stock is not None and branch_id:
             set_product_branch_stock(instance.pk, branch_id, stock)
+
+        if branch_take_order_val is not None and branch_id:
+            set_product_branch_take_order(instance.pk, branch_id, branch_take_order_val)
 
         if branch_prices is not None:
             sync_product_branch_prices(
@@ -450,10 +551,22 @@ class ProductCreateSerializer(serializers.ModelSerializer):
                 allowed_branch_ids=self._allowed_branch_ids_for_prices(),
             )
 
+        if branch_take_orders is not None:
+            sync_product_branch_take_orders(
+                instance.pk,
+                branch_take_orders,
+                allowed_branch_ids=self._allowed_branch_ids_for_prices(),
+            )
+
         return (
             Product.objects
             .select_related("category", "sub_category")
-            .prefetch_related("extras", "images", "branch_prices__branch")
+            .prefetch_related(
+                "extras",
+                "images",
+                "branch_prices__branch",
+                "branch_take_orders__branch",
+            )
             .get(pk=instance.pk)
         )
 
@@ -511,14 +624,12 @@ class KitchenInventoryItemSerializer(serializers.ModelSerializer):
         request = self.context.get("request")
         branch = resolve_request_branch(request)
         if not branch:
-            raise serializers.ValidationError(
-                {
-                    "branch": (
-                        "Select a branch (or assign one to your account) "
-                        "to create kitchen inventory items."
-                    )
-                }
-            )
+            raise serializers.ValidationError({
+                "branch": (
+                    "Select a branch (or assign one to your account) "
+                    "to create kitchen inventory items."
+                )
+            })
         validated_data["branch"] = branch
         return super().create(validated_data)
 
@@ -613,15 +724,13 @@ class KitchenInventoryLogSerializer(serializers.ModelSerializer):
         if item:
             projected = item.total_quantity + received - consumed
             if projected < 0:
-                raise serializers.ValidationError(
-                    {
-                        "consumed_quantity": (
-                            f"Cannot consume {consumed} {item.unit}. "
-                            f"Current stock is {item.total_quantity} {item.unit}. "
-                            f"This would result in negative stock."
-                        )
-                    }
-                )
+                raise serializers.ValidationError({
+                    "consumed_quantity": (
+                        f"Cannot consume {consumed} {item.unit}. "
+                        f"Current stock is {item.total_quantity} {item.unit}. "
+                        f"This would result in negative stock."
+                    )
+                })
         return attrs
 
     def create(self, validated_data):
