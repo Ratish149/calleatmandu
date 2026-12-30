@@ -92,7 +92,7 @@ POST_DELIVERY_SMS_DELAY_MINUTES = int(
 )
 POST_DELIVERY_SMS_TEMPLATE = os.getenv(
     "POST_DELIVERY_SMS_TEMPLATE",
-    "Dear {customer_name}, how was your CallEatMandu order #{order_number}? "
+    "Dear {customer_name}, how was your {brand_name} order #{order_number}? "
     "We hope you enjoyed your meal. Thank you!",
 )
 
@@ -127,7 +127,7 @@ CORS_ALLOWED_ORIGINS = [
     "https://api.decmcluster.org",
     "https://www.api.decmcluster.org",
     "http://192.168.1.96:3000",
-    "https://notified-venture-resolution-consumption.trycloudflare.com",
+    "https://arrives-combination-glasses-jun.trycloudflare.com",
     "https://calleatmanduapi.baliyotech.com",
     "https://apicalleatmandu.baliyotech.com",
 ]
@@ -136,7 +136,7 @@ CSRF_TRUSTED_ORIGINS = [
     "https://api.decmcluster.org",
     "https://www.api.decmcluster.org",
     "http://192.168.1.96:3000",
-    "https://notified-venture-resolution-consumption.trycloudflare.com",
+    "https://arrives-combination-glasses-jun.trycloudflare.com",
     "https://calleatmanduapi.baliyotech.com",
     "https://apicalleatmandu.baliyotech.com",
 ]

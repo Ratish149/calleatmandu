@@ -11,6 +11,7 @@ from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
 from sms_management.models import PhoneOTP, SMSLog
+from sms_management.services.constants import resolve_branch_brand_name
 from sms_management.services.nestsms_service import NestSMSError, NestSMSService
 
 logger = logging.getLogger(__name__)
@@ -29,7 +30,7 @@ def send_otp(phone_number: str, branch=None) -> PhoneOTP:
     """Create a 6-digit OTP for the phone number, send it via NestSMS, and log to SMSLog."""
     otp_code = generate_otp_code()
     expires_at = timezone.now() + timedelta(minutes=OTP_EXPIRY_MINUTES)
-    business_name = getattr(branch, "name", None) or "CallEatMandu"
+    business_name = resolve_branch_brand_name(branch)
     print(
         f"[OTP] branch={branch!r} branch_id={getattr(branch, 'id', None)} business_name={business_name!r}"
     )
@@ -61,7 +62,9 @@ def send_otp(phone_number: str, branch=None) -> PhoneOTP:
         else None
     )
 
-    print(f"[OTP] branch={branch!r} branch_id={getattr(branch, 'id', None)} business_name={business_name!r} variables={variables!r}")
+    print(
+        f"[OTP] branch={branch!r} branch_id={getattr(branch, 'id', None)} business_name={business_name!r} variables={variables!r}"
+    )
 
     try:
         response_payload = NestSMSService().send_sms(

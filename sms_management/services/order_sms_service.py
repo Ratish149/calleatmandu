@@ -6,11 +6,16 @@ import logging
 from datetime import timedelta
 from typing import Optional
 
+from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 
 from order.services.order_export_service import OrderExportService
 from sms_management.models import SMSLog, SMSSettings
+from sms_management.services.constants import (
+    DEFAULT_BRAND_NAME,
+    resolve_branch_brand_name,
+)
 from sms_management.services.nestsms_service import NestSMSError, NestSMSService
 
 logger = logging.getLogger(__name__)
@@ -95,9 +100,11 @@ class OrderSMSService:
         delay_minutes = int(sms_settings.delay_minutes or 30)
         delay_seconds = max(0, delay_minutes * 60)
         scheduled_at = timezone.now() + timedelta(seconds=delay_seconds)
-        template = (
-            sms_settings.message_template or ""
-        ).strip() or SMSSettings.DEFAULT_MESSAGE
+        default_template = (
+            getattr(settings, "POST_DELIVERY_SMS_TEMPLATE", "")
+            or SMSSettings.DEFAULT_MESSAGE
+        )
+        template = (sms_settings.message_template or "").strip() or default_template
         message = cls._render_template(template, order)
         sms_log = SMSLog.objects.create(
             order=order,
@@ -135,9 +142,21 @@ class OrderSMSService:
 
     @classmethod
     def _render_template(cls, template: str, order) -> str:
+        branch = getattr(order, "branch", None)
+        brand_name = resolve_branch_brand_name(branch)
+        # Handle legacy saved DB defaults that hardcoded CallEatMandu
+        legacy_default = (
+            "Dear {customer_name}, how was your CallEatMandu order #{order_number}? "
+            "We hope you enjoyed your meal. Thank you!"
+        )
+        if template == legacy_default and brand_name != DEFAULT_BRAND_NAME:
+            template = template.replace(DEFAULT_BRAND_NAME, "{brand_name}", 1)
+
         values = {
             "customer_name": cls._customer_name(order),
             "order_number": str(getattr(order, "order_number", order.pk)),
+            "brand_name": brand_name,
+            "branch_name": brand_name,
         }
         try:
             return template.format(**values)

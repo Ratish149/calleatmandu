@@ -9,7 +9,10 @@ from rest_framework.generics import (
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 
+from account.models import Branch
 from common.branch_scope import (
+    _extract_override_raw,
+    _parse_branch_raw,
     can_override_branch,
     resolve_request_branch,
     resolve_request_branch_id,
@@ -104,100 +107,6 @@ class SMSLogListCreateAPIView(ListCreateAPIView):
     def get_queryset(self):
         return _sms_logs_for_request(self.request)
 
-
-class SendOTPAPIView(GenericAPIView):
-    """Send a 6-digit OTP to a phone number."""
-
-    serializer_class = SendOTPSerializer
-    permission_classes = [AllowAny]
-
-    def post(self, request, *args, **kwargs):
-        print(f"[OTP Send] payload={request.data}")
-        serializer = self.get_serializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        branch = serializer.validated_data.get("branch")
-        otp_record = send_otp(serializer.validated_data["phone_number"], branch=branch)
-        return Response(
-            {
-                "detail": "OTP sent successfully.",
-                "phone_number": otp_record.phone_number,
-                "expires_at": otp_record.expires_at,
-            },
-            status=status.HTTP_200_OK,
-        )
-
-
-class ResendOTPAPIView(GenericAPIView):
-    """Resend a 6-digit OTP to a phone number."""
-
-    serializer_class = SendOTPSerializer
-    permission_classes = [AllowAny]
-
-    def post(self, request, *args, **kwargs):
-        print(f"[OTP Resend] payload={request.data}")
-        serializer = self.get_serializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        branch = serializer.validated_data.get("branch")
-        otp_record = resend_otp(
-            serializer.validated_data["phone_number"], branch=branch
-        )
-        return Response(
-            {
-                "detail": "OTP resent successfully.",
-                "phone_number": otp_record.phone_number,
-                "expires_at": otp_record.expires_at,
-            },
-            status=status.HTTP_200_OK,
-        )
-
-
-class VerifyOTPAPIView(GenericAPIView):
-    """Verify a 6-digit OTP for a phone number."""
-
-    serializer_class = VerifyOTPSerializer
-    permission_classes = [AllowAny]
-
-    def post(self, request, *args, **kwargs):
-        serializer = self.get_serializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        otp_record = verify_otp(
-            serializer.validated_data["phone_number"],
-            serializer.validated_data["otp"],
-        )
-        return Response(
-            {
-                "detail": "OTP verified successfully.",
-                "phone_number": otp_record.phone_number,
-                "is_verified": otp_record.is_verified,
-                "verified_at": otp_record.verified_at,
-            },
-            status=status.HTTP_200_OK,
-        )
-
-
-class ResendOTPAPIView(GenericAPIView):
-    """Resend a 6-digit OTP to a phone number."""
-
-    serializer_class = SendOTPSerializer
-    permission_classes = [AllowAny]
-
-    def post(self, request, *args, **kwargs):
-        print(f"[OTP Resend] payload={request.data}")
-        serializer = self.get_serializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        branch = serializer.validated_data.get("branch")
-        otp_record = resend_otp(
-            serializer.validated_data["phone_number"], branch=branch
-        )
-        return Response(
-            {
-                "detail": "OTP resent successfully.",
-                "phone_number": otp_record.phone_number,
-                "expires_at": otp_record.expires_at,
-            },
-            status=status.HTTP_200_OK,
-        )
-
     def perform_create(self, serializer):
         user = self.request.user if self.request.user.is_authenticated else None
         branch = resolve_request_branch(self.request) or (
@@ -217,6 +126,19 @@ class SMSLogRetrieveUpdateDestroyAPIView(RetrieveUpdateDestroyAPIView):
         return _sms_logs_for_request(self.request)
 
 
+def _resolve_otp_branch(request, validated_branch=None):
+    """Resolve branch from validated payload, request scope, or X-Branch-ID / query param."""
+    if validated_branch is not None:
+        return validated_branch
+    scoped_branch = resolve_request_branch(request)
+    if scoped_branch is not None:
+        return scoped_branch
+    branch_id = _parse_branch_raw(_extract_override_raw(request))
+    if branch_id:
+        return Branch.objects.filter(pk=branch_id).first()
+    return None
+
+
 class SendOTPAPIView(GenericAPIView):
     """Send a 6-digit OTP to a phone number."""
 
@@ -224,10 +146,9 @@ class SendOTPAPIView(GenericAPIView):
     permission_classes = [AllowAny]
 
     def post(self, request, *args, **kwargs):
-        print(f"[OTP Send] payload={request.data}")
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        branch = serializer.validated_data.get("branch")
+        branch = _resolve_otp_branch(request, serializer.validated_data.get("branch"))
         otp_record = send_otp(serializer.validated_data["phone_number"], branch=branch)
         return Response(
             {
@@ -246,10 +167,9 @@ class ResendOTPAPIView(GenericAPIView):
     permission_classes = [AllowAny]
 
     def post(self, request, *args, **kwargs):
-        print(f"[OTP Resend] payload={request.data}")
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        branch = serializer.validated_data.get("branch")
+        branch = _resolve_otp_branch(request, serializer.validated_data.get("branch"))
         otp_record = resend_otp(
             serializer.validated_data["phone_number"], branch=branch
         )
@@ -282,30 +202,6 @@ class VerifyOTPAPIView(GenericAPIView):
                 "phone_number": otp_record.phone_number,
                 "is_verified": otp_record.is_verified,
                 "verified_at": otp_record.verified_at,
-            },
-            status=status.HTTP_200_OK,
-        )
-
-
-class ResendOTPAPIView(GenericAPIView):
-    """Resend a 6-digit OTP to a phone number."""
-
-    serializer_class = SendOTPSerializer
-    permission_classes = [AllowAny]
-
-    def post(self, request, *args, **kwargs):
-        print(f"[OTP Resend] payload={request.data}")
-        serializer = self.get_serializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        branch = serializer.validated_data.get("branch")
-        otp_record = resend_otp(
-            serializer.validated_data["phone_number"], branch=branch
-        )
-        return Response(
-            {
-                "detail": "OTP resent successfully.",
-                "phone_number": otp_record.phone_number,
-                "expires_at": otp_record.expires_at,
             },
             status=status.HTTP_200_OK,
         )

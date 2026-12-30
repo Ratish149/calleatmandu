@@ -9,7 +9,7 @@ class SMSSettings(models.Model):
     """
 
     DEFAULT_MESSAGE = (
-        "Dear {customer_name}, how was your CallEatMandu order #{order_number}? "
+        "Dear {customer_name}, how was your {brand_name} order #{order_number}? "
         "We hope you enjoyed your meal. Thank you!"
     )
 
